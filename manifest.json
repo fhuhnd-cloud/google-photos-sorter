@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Google Photos Keyboard Pro",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Maßgeschneiderte, ultraschnelle Tastatursteuerung zum Aussortieren deiner Google Fotos Mediathek – inkl. lokalem Duplikat- & Ähnlichkeits-Filter (DE & EN).",
   "permissions": ["storage"],
   "host_permissions": [

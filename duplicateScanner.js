@@ -715,6 +715,7 @@
     mode = 'autoscroll',
     maxPhotos = Infinity,
     startFromTop = false,
+    existingItemsById = null,
     signal,
     onProgress,
   } = {}) {
@@ -731,6 +732,8 @@
     const errorCounts = new Map();
     const sampleErrors = [];
     let failedCount = 0;
+    let reusedCount = 0;
+    let newHashedCount = 0;
     let orderCounter = 0;
     let collectingDone = false;
     let waiters = [];
@@ -767,6 +770,8 @@
         phase: 'scanning',
         discovered: seen.size,
         hashed: hashedItems.length,
+        reused: reusedCount,
+        newlyHashed: newHashedCount,
         failed: failedCount,
         total: Number.isFinite(maxPhotos) ? maxPhotos : null,
         scrollPct: mode === 'autoscroll' ? computeScrollPct() : null,
@@ -785,7 +790,36 @@
           if (!existing.sectionDate && entry.sectionDate) existing.sectionDate = entry.sectionDate;
           continue;
         }
-        const ts = parseGooglePhotosTimestamp(entry.ariaLabel, entry.sectionDate);
+        const prev = existingItemsById?.get ? existingItemsById.get(entry.photoId) : null;
+        const ts = parseGooglePhotosTimestamp(
+          entry.ariaLabel || prev?.ariaLabel || '',
+          entry.sectionDate || prev?.sectionDate || ''
+        );
+        if (prev?.fingerprint && prev.fingerprint.ok !== false) {
+          const cachedItem = {
+            photoId: entry.photoId,
+            href: entry.href || prev.href,
+            thumbUrl: entry.thumbUrl || prev.thumbUrl,
+            ariaLabel: entry.ariaLabel || prev.ariaLabel || '',
+            sectionDate: entry.sectionDate || prev.sectionDate || '',
+            scrollTop: entry.scrollTop,
+            gridOrder: orderCounter++,
+            timestampMs: ts.timestampMs !== null ? ts.timestampMs : (prev.timestampMs ?? null),
+            displayDate: ts.timestampMs !== null ? ts.display : (prev.displayDate || ts.display),
+            dateSource: ts.timestampMs !== null ? ts.source : (prev.dateSource || ts.source),
+            fingerprint: {
+              ...prev.fingerprint,
+              rgb16: toUint8Rgb(prev.fingerprint.rgb16),
+            },
+          };
+          seen.set(entry.photoId, cachedItem);
+          hashedItems.push(cachedItem);
+          reusedCount++;
+          added++;
+          if (mode === 'autoscroll' && seen.size >= maxPhotos) break;
+          continue;
+        }
+
         const item = {
           photoId: entry.photoId,
           href: entry.href,
@@ -822,6 +856,7 @@
         if (fp?.ok) {
           const compactFp = { ...fp, rgb16: toUint8Rgb(fp.rgb16) };
           hashedItems.push({ ...entry, fingerprint: compactFp });
+          newHashedCount++;
         } else {
           failedCount++;
           const errMsg = fp?.error || 'Hash fehlgeschlagen';
@@ -835,6 +870,8 @@
             phase: 'hashing',
             done: hashedItems.length + failedCount,
             total: seen.size,
+            reused: reusedCount,
+            newlyHashed: newHashedCount,
             failed: failedCount,
           });
         } else {
@@ -922,9 +959,12 @@
     return {
       aborted,
       partial: Boolean(aborted && hashedItems.length > 0),
+      completedFullScan: Boolean(!aborted && mode === 'autoscroll' && !Number.isFinite(maxPhotos)),
       items: hashedItems,
       discoveredCount: seen.size,
       hashedCount: hashedItems.length,
+      reusedCount,
+      newHashedCount,
       failedCount,
       topError: pickTopError(errorCounts),
       sampleErrors,

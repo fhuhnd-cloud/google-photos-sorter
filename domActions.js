@@ -1046,10 +1046,26 @@
   }
 
   /**
-   * Prüft die gesamte Vorfahren-Kette bis document.body auf echte Sichtbarkeit
-   * (display, visibility, opacity und optional pointer-events).
+   * Prüft Sichtbarkeit & Klickbarkeit korrekt gemäß CSS-Vererbung:
+   * - `visibility` und `pointer-events` können von Kindelementen überschrieben werden
+   *   (Google Fotos nutzt z. B. `pointer-events: none` auf Toolbar-Wrappern und `auto` auf Buttons).
+   * - `hidden`, `display: none` und `opacity <= minOpacity` gelten für den gesamten Teilbaum.
    */
   function isAncestorChainVisible(el, { minOpacity = 0.05, requirePointerEvents = true } = {}) {
+    if (!el || el.nodeType !== 1) return false;
+    const selfStyle = window.getComputedStyle(el);
+    if (selfStyle) {
+      if (selfStyle.display === 'none' || selfStyle.visibility === 'hidden' || selfStyle.visibility === 'collapse') {
+        return false;
+      }
+      if (requirePointerEvents) {
+        const selfPe = String(selfStyle.pointerEvents || el.style?.pointerEvents || '').toLowerCase();
+        if (selfPe === 'none') {
+          return false;
+        }
+      }
+    }
+
     let cur = el;
     while (cur && cur !== document.body && cur !== document.documentElement) {
       if (cur.nodeType !== 1) {
@@ -1057,21 +1073,15 @@
         continue;
       }
       if (cur.hidden) return false;
-      const style = window.getComputedStyle(cur);
+      const style = cur === el ? selfStyle : window.getComputedStyle(cur);
       if (style) {
-        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        if (style.display === 'none') {
           return false;
         }
         const rawOpacity = style.opacity !== undefined && style.opacity !== '' ? style.opacity : cur.style?.opacity;
         if (rawOpacity !== undefined && rawOpacity !== '') {
           const opacity = parseFloat(rawOpacity);
           if (!Number.isNaN(opacity) && opacity <= minOpacity) {
-            return false;
-          }
-        }
-        if (requirePointerEvents) {
-          const pe = String(style.pointerEvents || cur.style?.pointerEvents || '').toLowerCase();
-          if (pe === 'none') {
             return false;
           }
         }
@@ -3546,7 +3556,8 @@
 
   const DAY_SELECT_EXCLUDE_TERMS = [
     'alle auswählen',
-    'alle fotos',
+    'alle fotos auswählen',
+    'alle elemente auswählen',
     'select all',
     'gesamten tag',
     'select day',
@@ -3714,6 +3725,32 @@
     return tile || null;
   }
 
+  let preferPointerSequenceForCheckbox = false;
+
+  function readGridSelectionCount() {
+    const nodes = Array.from(
+      document.querySelectorAll('header, [role="toolbar"], [role="banner"], h1, h2, h3, span, div')
+    );
+    for (const el of nodes) {
+      if (isExtensionElement(el) || !el.isConnected || el.hidden) continue;
+      const style = window.getComputedStyle(el);
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse')) {
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (!r || r.width <= 0 || r.height <= 0 || r.top < -4 || r.top >= 140) continue;
+      const text = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 40) continue;
+      const m = text.match(/^(\d[\d.,\s]*)\s+(?:ausgewählt|selected)\b/i);
+      if (m) {
+        const digits = m[1].replace(/[.,\s]/g, '');
+        const parsed = parseInt(digits, 10);
+        if (!Number.isNaN(parsed)) return parsed;
+      }
+    }
+    return null;
+  }
+
   function findTileCheckbox(tile) {
     let cur = tile;
     for (let depth = 0; depth < 5 && cur && cur !== document.body; depth++) {
@@ -3723,8 +3760,23 @@
       );
       if (distinctIds.size > 1) break;
 
-      const nodes = Array.from(
-        cur.querySelectorAll('[role="checkbox"], input[type="checkbox"], button, [role="button"]')
+      const rawSemantic = Array.from(
+        cur.querySelectorAll('[role="checkbox"], input[type="checkbox"]')
+      ).filter(
+        (el) =>
+          el !== tile &&
+          !isExtensionElement(el) &&
+          el.isConnected &&
+          !el.hidden &&
+          !el.closest('[hidden], [inert]') &&
+          !isDayHeaderCheckbox(el)
+      );
+      if (rawSemantic.length > 0) {
+        return { wrapper: cur, checkbox: rawSemantic[0] };
+      }
+
+      const genericNodes = Array.from(
+        cur.querySelectorAll('button, [role="button"]')
       ).filter(
         (el) =>
           el !== tile &&
@@ -3732,13 +3784,7 @@
           isElementConnectedAndNotDisplayNone(el) &&
           !isDayHeaderCheckbox(el)
       );
-
-      const semanticCb = nodes.find(
-        (el) => el.getAttribute('role') === 'checkbox' || el.tagName === 'INPUT'
-      );
-      if (semanticCb) return { wrapper: cur, checkbox: semanticCb };
-
-      const labeledCb = nodes.find((el) => {
+      const labeledCb = genericNodes.find((el) => {
         const lbl = normalize(getPrimaryLabel(el));
         return (
           lbl.startsWith('auswählen') ||
@@ -3805,24 +3851,44 @@
 
     if (isTileSelected(wrapper, checkbox)) return true;
 
+    const prevCount = readGridSelectionCount();
+    const isSelectionConfirmed = () =>
+      isTileSelected(wrapper, checkbox) ||
+      (prevCount !== null && (readGridSelectionCount() || 0) > prevCount);
+
+    if (preferPointerSequenceForCheckbox) {
+      dispatchPointerMouseSequence(checkbox);
+      if (!isSelectionConfirmed()) {
+        checkbox.click();
+      }
+      const checkedPref = await waitForCondition(isSelectionConfirmed, {
+        timeoutMs: 350,
+        pollMs: 40,
+      });
+      return Boolean(checkedPref);
+    }
+
     // 1. Zuerst einfacher Klick (verhindert Wiz-Doppeltoggle)
     checkbox.click();
-    let checked = await waitForCondition(() => isTileSelected(wrapper, checkbox), {
-      timeoutMs: 300,
-      pollMs: 50,
+    let checked = await waitForCondition(isSelectionConfirmed, {
+      timeoutMs: 250,
+      pollMs: 40,
     });
     if (checked) return true;
 
     // 2. Wiz jsaction-Sequenz: pointerdown -> mousedown -> pointerup -> mouseup,
     //    anschließend nur click() senden, falls noch nicht ausgewählt (kein Doppel-Toggle).
     dispatchPointerMouseSequence(checkbox);
-    if (!isTileSelected(wrapper, checkbox)) {
+    if (!isSelectionConfirmed()) {
       checkbox.click();
     }
-    checked = await waitForCondition(() => isTileSelected(wrapper, checkbox), {
-      timeoutMs: 450,
-      pollMs: 50,
+    checked = await waitForCondition(isSelectionConfirmed, {
+      timeoutMs: 400,
+      pollMs: 40,
     });
+    if (checked) {
+      preferPointerSequenceForCheckbox = true;
+    }
     return Boolean(checked);
   }
 
@@ -4085,6 +4151,211 @@
     return delRes;
   }
 
+  /**
+   * Markiert alle Ziel-Fotos im Raster per Checkbox und löscht sie gemeinsam in Batches
+   * (Standard: 150 pro Gruppe). Nur Kacheln, die sich im Raster nicht markieren oder
+   * gruppenweise löschen lassen, fallen automatisch auf `deleteGridPhotoById` zurück.
+   */
+  async function deleteGridPhotosBatch(
+    targets,
+    { autoConfirm = true, batchSize = 150, onProgress } = {}
+  ) {
+    const orderedTargets = [...(targets || [])].sort(
+      (a, b) => (b.scrollTop || 0) - (a.scrollTop || 0)
+    );
+    const deletedSet = new Set();
+    const fallbackTargets = [];
+    const failedReasons = [];
+    let failed = 0;
+    let batchDeletedCount = 0;
+    let fallbackDeletedCount = 0;
+    let abortedEarly = false;
+
+    const safeBatchSize = Math.max(1, Math.min(400, batchSize || 150));
+
+    for (let start = 0; start < orderedTargets.length; start += safeBatchSize) {
+      const chunk = orderedTargets.slice(start, start + safeBatchSize);
+      const selectedChunkTargets = [];
+
+      await clearGridSelection();
+      const beforeVisibleTrash = new Set(
+        Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles)).filter((el) =>
+          isVisibleActionButton(el, { topBarOnly: true })
+        )
+      );
+
+      // 1) Auswahl-Durchlauf im Raster
+      for (let i = 0; i < chunk.length; i++) {
+        const target = chunk[i];
+        const overallIdx = start + i + 1;
+        onProgress?.({
+          phase: 'selecting',
+          index: overallIdx,
+          total: orderedTargets.length,
+          selected: selectedChunkTargets.length,
+        });
+
+        const tile = await findGridTileWithScroll(target.photoId, target.scrollTop);
+        if (!tile) {
+          fallbackTargets.push({ target, reason: 'tile-not-found' });
+          continue;
+        }
+
+        simulateHover(tile);
+        if (tile.parentElement) simulateHover(tile.parentElement);
+
+        const cbInfo = await waitForCondition(() => findTileCheckbox(tile), {
+          timeoutMs: 200,
+          pollMs: 40,
+        });
+        if (!cbInfo) {
+          fallbackTargets.push({ target, reason: 'checkbox-not-found' });
+          continue;
+        }
+
+        const checked = await selectTileCheckbox(tile, cbInfo.wrapper, cbInfo.checkbox);
+        if (checked) {
+          selectedChunkTargets.push(target);
+          if (i < chunk.length - 1) {
+            await new Promise((r) => setTimeout(r, 35));
+          }
+        } else {
+          fallbackTargets.push({ target, reason: 'checkbox-failed' });
+        }
+      }
+
+      // 2) Gruppen-Lösch-Durchlauf (1 Klick für alle markierten Fotos)
+      if (selectedChunkTargets.length > 0) {
+        onProgress?.({
+          phase: 'trashing',
+          count: selectedChunkTargets.length,
+          total: orderedTargets.length,
+        });
+
+        const mountedSelectedIds = selectedChunkTargets
+          .map((t) => t.photoId)
+          .filter((id) => Boolean(findGridTileLink(id)));
+        const existingUndo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
+        const existingUndoText = getUndoContainerText(existingUndo);
+        const countBeforeTrash = readGridSelectionCount();
+
+        const visibleTrashBtn = await waitForCondition(
+          () => findVisibleGridTrashBtn({ excludeSet: beforeVisibleTrash, allowSvgFallback: true }),
+          { timeoutMs: 1500, pollMs: 60 }
+        );
+
+        const delRes = await deletePhoto({
+          autoConfirm,
+          directBtnOverride: visibleTrashBtn,
+          requireVisibleDirectBtn: true,
+          allowShortcutTrigger: !visibleTrashBtn,
+          photoId: selectedChunkTargets.length === 1 ? selectedChunkTargets[0].photoId : null,
+        });
+
+        let verified = false;
+        if (delRes.ok) {
+          const verifyTimeout = Math.min(8000, 3000 + selectedChunkTargets.length * 40);
+          verified = Boolean(
+            await waitForCondition(
+              () => {
+                if (hasNewUndoSnackbar(existingUndo, existingUndoText)) return true;
+                const noChecked = getCheckedCheckboxes().length === 0;
+                const countNow = readGridSelectionCount() ?? 0;
+                if (
+                  mountedSelectedIds.length > 0 &&
+                  mountedSelectedIds.every((id) => !findGridTileLink(id)) &&
+                  noChecked &&
+                  countNow === 0
+                ) {
+                  return true;
+                }
+                if (
+                  countBeforeTrash !== null &&
+                  countBeforeTrash >= selectedChunkTargets.length &&
+                  countNow === 0 &&
+                  noChecked
+                ) {
+                  return true;
+                }
+                return false;
+              },
+              { timeoutMs: verifyTimeout, pollMs: 60 }
+            )
+          );
+        }
+
+        if (verified) {
+          for (const t of selectedChunkTargets) {
+            deletedSet.add(t.photoId);
+          }
+          batchDeletedCount += selectedChunkTargets.length;
+          await new Promise((r) => setTimeout(r, 200));
+        } else {
+          console.warn('[Keyboard Pro] Batch-Delete-Diagnose:', {
+            chunkSize: selectedChunkTargets.length,
+            reason: delRes.detail || 'batch-postcheck-failed',
+            countBeforeTrash,
+            checkedCount: getCheckedCheckboxes().length,
+            openDialogCount: getOpenGoogleDialogs().length,
+          });
+          await clearGridSelection();
+          for (const t of selectedChunkTargets) {
+            fallbackTargets.push({ target: t, reason: delRes.detail || 'batch-postcheck-failed' });
+          }
+        }
+      }
+    }
+
+    // 3) Automatischer Einzel-Fallback nur für übrig gebliebene Fotos
+    const seenFallback = new Set();
+    const uniqueFallbacks = [];
+    for (const entry of fallbackTargets) {
+      const id = entry.target?.photoId;
+      if (!id || deletedSet.has(id) || seenFallback.has(id)) continue;
+      seenFallback.add(id);
+      uniqueFallbacks.push(entry);
+    }
+
+    let consecutiveFailures = 0;
+    for (let i = 0; i < uniqueFallbacks.length; i++) {
+      const { target } = uniqueFallbacks[i];
+      onProgress?.({
+        phase: 'fallback',
+        index: i + 1,
+        total: uniqueFallbacks.length,
+      });
+
+      const res = await deleteGridPhotoById(target.photoId, {
+        href: target.href,
+        scrollTop: target.scrollTop,
+        autoConfirm,
+      });
+      if (res?.ok) {
+        deletedSet.add(target.photoId);
+        fallbackDeletedCount++;
+        consecutiveFailures = 0;
+      } else {
+        failed++;
+        consecutiveFailures++;
+        failedReasons.push(res?.detail || res?.message || 'unbekannt');
+        if (consecutiveFailures >= 5 && i < uniqueFallbacks.length - 1) {
+          abortedEarly = true;
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    return {
+      deletedIds: Array.from(deletedSet),
+      failed,
+      failedReasons,
+      batchDeletedCount,
+      fallbackDeletedCount,
+      abortedEarly,
+    };
+  }
+
   globalThis.GPKPActions = {
     SELECTORS,
     syntheticEvents,
@@ -4114,6 +4385,7 @@
     collectVisibleGridPhotos,
     exitPhotoViewToGrid,
     deleteGridPhotoById,
+    deleteGridPhotosBatch,
     debugScanLabels,
   };
 })();

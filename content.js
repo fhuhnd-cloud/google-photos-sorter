@@ -14,6 +14,8 @@
   if (globalThis.__gpkpInitialized) return;
   globalThis.__gpkpInitialized = true;
 
+  const defaultDeleteGridPhotoById = actions.deleteGridPhotoById;
+
   const DEFAULT_SETTINGS = {
     enabled: true,
     autoConfirmDelete: true,
@@ -54,6 +56,9 @@
     maxPhotos: Infinity,
     hashedItems: [],
     results: null,
+    scannedAt: 0,
+    cacheLoadedScope: '',
+    manualKeepIds: new Set(),
     confirmBatch: false,
     confirmGroupId: null,
     failedCount: 0,
@@ -682,8 +687,21 @@
     scanBtn.addEventListener('click', () => {
       if (dupState.scanning) {
         dupState.abortController?.abort();
+      } else if (dupState.hashedItems.length > 0) {
+        runDuplicateScan({ incremental: true });
       } else {
-        runDuplicateScan();
+        runDuplicateScan({ incremental: false });
+      }
+    });
+
+    const rescanBtn = document.createElement('button');
+    rescanBtn.type = 'button';
+    rescanBtn.className = 'gpkp-dup-btn';
+    rescanBtn.textContent = 'Neu scannen';
+    rescanBtn.hidden = true;
+    rescanBtn.addEventListener('click', () => {
+      if (!dupState.scanning) {
+        runDuplicateScan({ incremental: false });
       }
     });
 
@@ -712,7 +730,7 @@
       }
     });
 
-    controls.append(scopeSelect, scanBtn, sensLabel, sensSelect);
+    controls.append(scopeSelect, scanBtn, rescanBtn, sensLabel, sensSelect);
 
     // Fortschritt
     const progressWrap = document.createElement('div');
@@ -849,6 +867,7 @@
       notice,
       scopeSelect,
       scanBtn,
+      rescanBtn,
       sensSelect,
       progressFill,
       statusText,
@@ -869,6 +888,308 @@
     dupElements.notice.hidden = !actions.isPhotoView();
   }
 
+  // ---------------------------------------------------------------------------
+  // Persistenter Scan-Cache (IndexedDB primär, chrome.storage.local Fallback)
+  // ---------------------------------------------------------------------------
+
+  const DUP_CACHE_DB_NAME = 'gpkp_dup_cache_v1';
+  const DUP_CACHE_STORE = 'scans';
+  const DUP_CACHE_STORAGE_PREFIX = 'gpkp_dup_cache:';
+  const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+  function bytesToBase64(bytes) {
+    if (!bytes) return '';
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let out = '';
+    for (let i = 0; i < arr.length; i += 3) {
+      const a = arr[i];
+      const b = i + 1 < arr.length ? arr[i + 1] : 0;
+      const c = i + 2 < arr.length ? arr[i + 2] : 0;
+      const triplet = (a << 16) | (b << 8) | c;
+      out += B64_CHARS[(triplet >> 18) & 63];
+      out += B64_CHARS[(triplet >> 12) & 63];
+      out += i + 1 < arr.length ? B64_CHARS[(triplet >> 6) & 63] : '=';
+      out += i + 2 < arr.length ? B64_CHARS[triplet & 63] : '=';
+    }
+    return out;
+  }
+
+  function base64ToBytes(b64) {
+    if (!b64 || typeof b64 !== 'string') return null;
+    const clean = b64.replace(/=+$/, '');
+    const outLen = Math.floor((clean.length * 3) / 4);
+    const out = new Uint8Array(outLen);
+    let p = 0;
+    for (let i = 0; i < clean.length; i += 4) {
+      const v0 = B64_CHARS.indexOf(clean[i]);
+      const v1 = i + 1 < clean.length ? B64_CHARS.indexOf(clean[i + 1]) : 0;
+      const v2 = i + 2 < clean.length ? B64_CHARS.indexOf(clean[i + 2]) : 0;
+      const v3 = i + 3 < clean.length ? B64_CHARS.indexOf(clean[i + 3]) : 0;
+      if (v0 < 0 || v1 < 0) break;
+      const triplet = (v0 << 18) | (v1 << 12) | (Math.max(0, v2) << 6) | Math.max(0, v3);
+      if (p < outLen) out[p++] = (triplet >> 16) & 255;
+      if (p < outLen && i + 2 < clean.length) out[p++] = (triplet >> 8) & 255;
+      if (p < outLen && i + 3 < clean.length) out[p++] = triplet & 255;
+    }
+    return out;
+  }
+
+  function getDupCacheScopeKey() {
+    let path = String(window.location.pathname || '/');
+    const photoIdx = path.indexOf('/photo/');
+    if (photoIdx >= 0) {
+      path = path.slice(0, photoIdx) || '/';
+    }
+    if (path.length > 1) {
+      path = path.replace(/\/+$/, '');
+    }
+    return path || '/';
+  }
+
+  function formatCacheTimestamp(ts) {
+    if (!ts) return '';
+    try {
+      return new Date(ts).toLocaleString('de-DE', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function serializeCacheItems(items, forStorageLocal = false) {
+    return (items || []).map((item) => {
+      const fp = item.fingerprint || {};
+      let rgbOut = null;
+      if (fp.rgb16) {
+        const u8 = fp.rgb16 instanceof Uint8Array ? fp.rgb16 : new Uint8Array(fp.rgb16);
+        rgbOut = forStorageLocal ? bytesToBase64(u8) : u8;
+      }
+      return {
+        photoId: item.photoId,
+        href: item.href || '',
+        thumbUrl: item.thumbUrl || '',
+        ariaLabel: item.ariaLabel || '',
+        sectionDate: item.sectionDate || '',
+        scrollTop: item.scrollTop ?? 0,
+        gridOrder: item.gridOrder ?? 0,
+        timestampMs: item.timestampMs ?? null,
+        displayDate: item.displayDate || '',
+        dateSource: item.dateSource || '',
+        fingerprint: {
+          ok: fp.ok !== false,
+          aspect: fp.aspect || 1,
+          width: fp.width || 0,
+          height: fp.height || 0,
+          dHashHex: fp.dHashHex || '',
+          vHashHex: fp.vHashHex || '',
+          colorHist: Array.isArray(fp.colorHist) ? fp.colorHist : [],
+          rgb16: rgbOut,
+        },
+      };
+    });
+  }
+
+  function deserializeCacheItems(items) {
+    if (!Array.isArray(items)) return [];
+    const out = [];
+    for (const item of items) {
+      if (!item?.photoId || !item?.fingerprint) continue;
+      const fp = item.fingerprint;
+      let rgb = null;
+      if (typeof fp.rgb16 === 'string') {
+        rgb = base64ToBytes(fp.rgb16);
+      } else if (fp.rgb16 instanceof Uint8Array) {
+        rgb = fp.rgb16;
+      } else if (Array.isArray(fp.rgb16)) {
+        rgb = new Uint8Array(fp.rgb16);
+      }
+      out.push({
+        ...item,
+        fingerprint: {
+          ...fp,
+          rgb16: rgb,
+        },
+      });
+    }
+    return out;
+  }
+
+  function openDupCacheDb() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    return new Promise((resolve, reject) => {
+      try {
+        const req = indexedDB.open(DUP_CACHE_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(DUP_CACHE_STORE)) {
+            db.createObjectStore(DUP_CACHE_STORE, { keyPath: 'scopeKey' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  async function idbPutCacheRecord(record) {
+    const db = await openDupCacheDb();
+    if (!db) return false;
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DUP_CACHE_STORE, 'readwrite');
+        const store = tx.objectStore(DUP_CACHE_STORE);
+        const req = store.put(record);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error || new Error('IndexedDB put failed'));
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB tx failed'));
+      });
+      return true;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function idbGetCacheRecord(scopeKey) {
+    const db = await openDupCacheDb();
+    if (!db) return null;
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(DUP_CACHE_STORE, 'readonly');
+        const store = tx.objectStore(DUP_CACHE_STORE);
+        const req = store.get(scopeKey);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error || new Error('IndexedDB get failed'));
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function saveDupScanCache(scopeKey = getDupCacheScopeKey()) {
+    const baseRecord = {
+      version: 1,
+      scopeKey,
+      scannedAt: dupState.scannedAt || Date.now(),
+      sensitivity: dupState.sensitivity,
+      failedCount: dupState.failedCount || 0,
+      topError: dupState.topError || '',
+      manualKeepIds: Array.from(dupState.manualKeepIds),
+    };
+
+    if (typeof indexedDB !== 'undefined') {
+      try {
+        const saved = await idbPutCacheRecord({
+          ...baseRecord,
+          items: serializeCacheItems(dupState.hashedItems, false),
+        });
+        if (saved) return true;
+      } catch (err) {
+        if (settings.debugMode) {
+          console.warn('[Keyboard Pro] IndexedDB-Cache Speichern fehlgeschlagen:', err);
+        }
+      }
+    }
+
+    if (chrome?.storage?.local?.set) {
+      try {
+        const storageKey = `${DUP_CACHE_STORAGE_PREFIX}${scopeKey}`;
+        await chrome.storage.local.set({
+          [storageKey]: {
+            ...baseRecord,
+            items: serializeCacheItems(dupState.hashedItems, true),
+          },
+        });
+        return true;
+      } catch (err) {
+        if (settings.debugMode) {
+          console.warn('[Keyboard Pro] storage.local-Cache Speichern fehlgeschlagen:', err);
+        }
+      }
+    }
+
+    return false;
+  }
+
+  async function loadDupScanCache(scopeKey = getDupCacheScopeKey()) {
+    if (dupState.scanning || dupState.hashedItems.length > 0) return false;
+    let record = null;
+
+    if (typeof indexedDB !== 'undefined') {
+      try {
+        record = await idbGetCacheRecord(scopeKey);
+      } catch (err) {
+        if (settings.debugMode) {
+          console.warn('[Keyboard Pro] IndexedDB-Cache Laden fehlgeschlagen:', err);
+        }
+      }
+    }
+
+    if (!record && chrome?.storage?.local?.get) {
+      try {
+        const storageKey = `${DUP_CACHE_STORAGE_PREFIX}${scopeKey}`;
+        const res = await chrome.storage.local.get(storageKey);
+        record = res?.[storageKey] || null;
+      } catch (err) {
+        if (settings.debugMode) {
+          console.warn('[Keyboard Pro] storage.local-Cache Laden fehlgeschlagen:', err);
+        }
+      }
+    }
+
+    // Race-Guard: Falls der Nutzer während des Ladens bereits einen neuen Scan gestartet hat
+    if (dupState.scanning || dupState.hashedItems.length > 0) return false;
+
+    dupState.cacheLoadedScope = scopeKey;
+    if (!record || record.version !== 1 || !Array.isArray(record.items) || record.items.length === 0) {
+      return false;
+    }
+
+    const restoredItems = deserializeCacheItems(record.items);
+    if (restoredItems.length === 0) return false;
+
+    dupState.hashedItems = restoredItems;
+    dupState.scannedAt = record.scannedAt || 0;
+    dupState.failedCount = record.failedCount || 0;
+    dupState.topError = record.topError || '';
+    dupState.manualKeepIds = new Set(Array.isArray(record.manualKeepIds) ? record.manualKeepIds : []);
+    if (record.sensitivity && ['strict', 'normal', 'loose'].includes(record.sensitivity)) {
+      dupState.sensitivity = record.sensitivity;
+      if (dupElements?.sensSelect) {
+        dupElements.sensSelect.value = record.sensitivity;
+      }
+    }
+
+    const tsLabel = formatCacheTimestamp(dupState.scannedAt);
+    const prefix = tsLabel ? `Gespeicherter Scan (${tsLabel}) · ` : 'Gespeicherter Scan · ';
+    await reclusterFromHashedItems(prefix);
+    return true;
+  }
+
+  function applyManualKeepOverrides() {
+    if (!dupState.results || dupState.manualKeepIds.size === 0) return;
+    for (const group of dupState.results.exactGroups) {
+      const keepMember = group.items.find((m) => dupState.manualKeepIds.has(m.photoId));
+      if (!keepMember) continue;
+      group.items = group.items.map((item) => {
+        if (item.photoId === keepMember.photoId) {
+          return { ...item, role: 'keep', reason: 'Manuell zum Behalten gewählt' };
+        }
+        return { ...item, role: 'delete', reason: 'Zum Löschen markiert' };
+      });
+    }
+    dupState.results.stats.exactDeletableCount = dupState.results.exactGroups.reduce(
+      (sum, g) => sum + g.items.filter((m) => m.role === 'delete').length,
+      0
+    );
+  }
+
   async function reclusterFromHashedItems(prefix = '') {
     const dupMod = globalThis.GPKPDuplicates;
     if (!dupMod) return;
@@ -886,6 +1207,7 @@
           sensitivity: dupState.sensitivity,
         });
       }
+      applyManualKeepOverrides();
       const { exactGroupCount, exactDeletableCount, similarGroupCount, scanned } = dupState.results.stats;
       const failHint =
         dupState.failedCount > 0
@@ -921,6 +1243,10 @@
     if (!dupState.results) return;
     const group = dupState.results.exactGroups.find((g) => g.id === groupId);
     if (!group) return;
+    for (const item of group.items) {
+      dupState.manualKeepIds.delete(item.photoId);
+    }
+    dupState.manualKeepIds.add(newKeepPhotoId);
     group.items = group.items.map((item) => {
       if (item.photoId === newKeepPhotoId) {
         return { ...item, role: 'keep', reason: 'Manuell zum Behalten gewählt' };
@@ -928,11 +1254,15 @@
       return { ...item, role: 'delete', reason: 'Zum Löschen markiert' };
     });
     updateExactStatsAndRender();
+    saveDupScanCache();
   }
 
   function removeDeletedFromState(deletedIds) {
     if (!deletedIds || deletedIds.size === 0) return;
     dupState.confirmGroupId = null;
+    for (const id of deletedIds) {
+      dupState.manualKeepIds.delete(id);
+    }
     dupState.hashedItems = dupState.hashedItems.filter((item) => !deletedIds.has(item.photoId));
     if (dupState.results) {
       for (const g of dupState.results.exactGroups) {
@@ -947,12 +1277,16 @@
       }
       updateExactStatsAndRender();
     }
+    if (dupState.scannedAt > 0 || dupState.hashedItems.length > 0) {
+      saveDupScanCache();
+    }
   }
 
   /**
    * Löscht ausgewählte Duplikate sicher aus dem Google-Fotos-DOM:
    * Schließt das modale <dialog> SOFORT (ohne Exit-Transition) VOR den DOM-Klicks,
    * da `showModal()` die Seite inert macht, und öffnet es nach Abschluss wieder.
+   * Nutzt primär schnelles Multi-Select-Batch-Löschen im Raster (`deleteGridPhotosBatch`).
    */
   async function deletePhotosFromScanner(targets, labelPrefix = 'Lösche Duplikat') {
     if (dupState.deleting || !targets || targets.length === 0) return;
@@ -970,34 +1304,63 @@
     // Von unten nach oben löschen, damit sich Scroll-Offsets oberer Fotos nicht verschieben
     const orderedTargets = [...targets].sort((a, b) => (b.scrollTop || 0) - (a.scrollTop || 0));
     const deletedIds = new Set();
-    const failedReasons = [];
+    let failedReasons = [];
     let failed = 0;
-    let consecutiveFailures = 0;
+    let batchDeletedCount = 0;
+    let fallbackDeletedCount = 0;
     let abortedEarly = false;
     let finalToast = null;
 
+    const useBatch =
+      typeof actions.deleteGridPhotosBatch === 'function' &&
+      actions.deleteGridPhotoById === defaultDeleteGridPhotoById;
+
     try {
-      for (let i = 0; i < orderedTargets.length; i++) {
-        const target = orderedTargets[i];
-        showToast(`🗑 ${labelPrefix} ${i + 1}/${orderedTargets.length}…`, 'info');
-        const res = await actions.deleteGridPhotoById(target.photoId, {
-          href: target.href,
-          scrollTop: target.scrollTop,
+      if (useBatch) {
+        const batchRes = await actions.deleteGridPhotosBatch(orderedTargets, {
           autoConfirm: true,
+          onProgress: ({ phase, index, total, count }) => {
+            if (phase === 'selecting') {
+              showToast(`☑ Markiere ${labelPrefix} ${index}/${total} im Raster…`, 'info');
+            } else if (phase === 'trashing') {
+              showToast(`🗑 Verschiebe ${count} markierte Fotos als Gruppe in den Papierkorb…`, 'info');
+            } else if (phase === 'fallback') {
+              showToast(`🗑 Einzel-Fallback ${index}/${total}…`, 'info');
+            }
+          },
         });
-        if (res?.ok) {
-          deletedIds.add(target.photoId);
-          consecutiveFailures = 0;
-        } else {
-          failed++;
-          consecutiveFailures++;
-          failedReasons.push(res?.detail || res?.message || 'unbekannt');
-          if (consecutiveFailures >= 5 && i < orderedTargets.length - 1) {
-            abortedEarly = true;
-            break;
-          }
+        for (const id of batchRes?.deletedIds || []) {
+          deletedIds.add(id);
         }
-        await new Promise((r) => setTimeout(r, 150));
+        failed = batchRes?.failed || 0;
+        failedReasons = Array.isArray(batchRes?.failedReasons) ? batchRes.failedReasons : [];
+        batchDeletedCount = batchRes?.batchDeletedCount || 0;
+        fallbackDeletedCount = batchRes?.fallbackDeletedCount || 0;
+        abortedEarly = Boolean(batchRes?.abortedEarly);
+      } else {
+        let consecutiveFailures = 0;
+        for (let i = 0; i < orderedTargets.length; i++) {
+          const target = orderedTargets[i];
+          showToast(`🗑 ${labelPrefix} ${i + 1}/${orderedTargets.length}…`, 'info');
+          const res = await actions.deleteGridPhotoById(target.photoId, {
+            href: target.href,
+            scrollTop: target.scrollTop,
+            autoConfirm: true,
+          });
+          if (res?.ok) {
+            deletedIds.add(target.photoId);
+            consecutiveFailures = 0;
+          } else {
+            failed++;
+            consecutiveFailures++;
+            failedReasons.push(res?.detail || res?.message || 'unbekannt');
+            if (consecutiveFailures >= 5 && i < orderedTargets.length - 1) {
+              abortedEarly = true;
+              break;
+            }
+          }
+          await new Promise((r) => setTimeout(r, 150));
+        }
       }
 
       removeDeletedFromState(deletedIds);
@@ -1008,6 +1371,8 @@
         console.warn('[Keyboard Pro] Duplikat-Löschen fehlgeschlagen:', {
           deleted: deletedIds.size,
           failed,
+          batchDeletedCount,
+          fallbackDeletedCount,
           abortedEarly,
           reasons: failedReasons.slice(0, 5),
         });
@@ -1025,7 +1390,13 @@
         };
       } else if (deletedIds.size > 0) {
         dupState.lastStatusTone = 'success';
-        dupState.lastStatusText = `${deletedIds.size} Foto(s) verifiziert in den Papierkorb verschoben.`;
+        if (batchDeletedCount > 0 && fallbackDeletedCount === 0) {
+          dupState.lastStatusText = `${deletedIds.size} Foto(s) als Gruppe im Raster in den Papierkorb verschoben.`;
+        } else if (batchDeletedCount > 0 && fallbackDeletedCount > 0) {
+          dupState.lastStatusText = `${deletedIds.size} Foto(s) in den Papierkorb verschoben (${batchDeletedCount} als Gruppe, ${fallbackDeletedCount} einzeln).`;
+        } else {
+          dupState.lastStatusText = `${deletedIds.size} Foto(s) verifiziert in den Papierkorb verschoben.`;
+        }
         finalToast = {
           message: `🗑 ${deletedIds.size} Foto(s) in Papierkorb verschoben`,
           tone: 'success',
@@ -1063,9 +1434,18 @@
 
   function renderDuplicateResults() {
     if (!dupElements) return;
-    const { tabExact, tabSimilar, batchBtn, confirmBar, confirmText, statusText, body, scanBtn } = dupElements;
+    const { tabExact, tabSimilar, batchBtn, confirmBar, confirmText, statusText, body, scanBtn, rescanBtn } = dupElements;
 
-    scanBtn.textContent = dupState.scanning ? 'Stoppen & auswerten' : 'Scan starten';
+    if (dupState.scanning) {
+      scanBtn.textContent = 'Stoppen & auswerten';
+    } else if (dupState.hashedItems.length > 0) {
+      scanBtn.textContent = '🔄 Aktualisieren';
+    } else {
+      scanBtn.textContent = 'Scan starten';
+    }
+    if (rescanBtn) {
+      rescanBtn.hidden = Boolean(dupState.scanning || dupState.hashedItems.length === 0);
+    }
     if (statusText) {
       statusText.dataset.tone = dupState.lastStatusTone || 'info';
     }
@@ -1273,7 +1653,7 @@
     });
   }
 
-  async function runDuplicateScan() {
+  async function runDuplicateScan({ incremental = false } = {}) {
     const dupMod = globalThis.GPKPDuplicates;
     if (!dupMod) {
       showToast('⚠️ Duplikat-Scanner nicht geladen', 'error');
@@ -1286,6 +1666,15 @@
       return;
     }
 
+    const useIncremental = Boolean(incremental && dupState.hashedItems.length > 0);
+    const existingItemsById = useIncremental
+      ? new Map(dupState.hashedItems.map((it) => [it.photoId, it]))
+      : null;
+
+    if (!useIncremental) {
+      dupState.manualKeepIds.clear();
+    }
+
     dupState.abortController?.abort();
     const ac = new AbortController();
     dupState.abortController = ac;
@@ -1293,18 +1682,33 @@
     dupState.confirmBatch = false;
     dupState.confirmGroupId = null;
     dupState.lastStatusTone = 'info';
+    dupState.cacheLoadedScope = getDupCacheScopeKey();
     dupElements.progressFill.style.width = '0%';
     dupElements.statusText.dataset.tone = 'info';
-    dupElements.statusText.textContent = 'Sammle sichtbare Fotos…';
+    dupElements.statusText.textContent = useIncremental
+      ? 'Aktualisiere gespeicherten Scan…'
+      : 'Sammle sichtbare Fotos…';
     renderDuplicateResults();
+
+    const mergeIncrementalItems = (baseItems, incomingItems) => {
+      const merged = new Map();
+      for (const item of baseItems) {
+        if (item?.photoId) merged.set(item.photoId, item);
+      }
+      for (const item of incomingItems || []) {
+        if (item?.photoId) merged.set(item.photoId, item);
+      }
+      return Array.from(merged.values());
+    };
 
     try {
       const scanRes = await dupMod.scanPhotos({
         mode: dupState.scanMode,
         maxPhotos: dupState.maxPhotos,
         startFromTop: dupState.scanMode === 'autoscroll' && !Number.isFinite(dupState.maxPhotos),
+        existingItemsById,
         signal: ac.signal,
-        onProgress: ({ phase, discovered, hashed, failed, done, total, scrollPct }) => {
+        onProgress: ({ phase, discovered, hashed, reused, newlyHashed, failed, done, total, scrollPct }) => {
           if (!dupElements) return;
           if (phase === 'scanning') {
             const pct =
@@ -1316,7 +1720,11 @@
             dupElements.progressFill.style.width = `${pct}%`;
             const scrollHint = scrollPct !== null && scrollPct !== undefined ? ` · Scroll ${scrollPct} %` : '';
             const failHint = failed > 0 ? ` · ${failed} Fehler` : '';
-            dupElements.statusText.textContent = `Scanne Galerie… ${discovered} gefunden · ${hashed} analysiert${failHint}${scrollHint}`;
+            if (useIncremental) {
+              dupElements.statusText.textContent = `Aktualisiere… ${hashed} geprüft (${reused || 0} aus Cache · ${newlyHashed || 0} neu)${failHint}${scrollHint}`;
+            } else {
+              dupElements.statusText.textContent = `Scanne Galerie… ${discovered} gefunden · ${hashed} analysiert${failHint}${scrollHint}`;
+            }
           } else if (phase === 'hashing') {
             const pct = total > 0 ? Math.min(96, 85 + Math.round((done / total) * 11)) : 95;
             dupElements.progressFill.style.width = `${pct}%`;
@@ -1342,9 +1750,13 @@
 
       if (scanRes.aborted) {
         if (scanRes.items && scanRes.items.length >= 2) {
-          dupState.hashedItems = scanRes.items;
+          dupState.hashedItems = useIncremental
+            ? mergeIncrementalItems(dupState.hashedItems, scanRes.items)
+            : scanRes.items;
+          dupState.scannedAt = Date.now();
           dupElements.progressFill.style.width = '100%';
           await reclusterFromHashedItems('Scan gestoppt · ');
+          await saveDupScanCache();
         } else {
           dupState.lastStatusText = 'Scan abgebrochen.';
           dupElements.statusText.textContent = dupState.lastStatusText;
@@ -1353,9 +1765,23 @@
         return;
       }
 
-      dupState.hashedItems = scanRes.items;
-      dupElements.progressFill.style.width = '100%';
-      await reclusterFromHashedItems();
+      if (useIncremental) {
+        if (scanRes.completedFullScan) {
+          dupState.hashedItems = scanRes.items;
+        } else {
+          dupState.hashedItems = mergeIncrementalItems(dupState.hashedItems, scanRes.items);
+        }
+        dupState.scannedAt = Date.now();
+        dupElements.progressFill.style.width = '100%';
+        await reclusterFromHashedItems('Aktualisiert · ');
+        await saveDupScanCache();
+      } else {
+        dupState.hashedItems = scanRes.items;
+        dupState.scannedAt = Date.now();
+        dupElements.progressFill.style.width = '100%';
+        await reclusterFromHashedItems();
+        await saveDupScanCache();
+      }
     } catch (err) {
       console.error('[Keyboard Pro] Duplikat-Scan Fehler:', err);
       dupState.lastStatusText = `Fehler beim Scan: ${err?.message || err}`;
@@ -1381,6 +1807,11 @@
     if (!dlg.open) {
       dlg.removeAttribute('data-closing');
       dlg.showModal();
+    }
+
+    const scopeKey = getDupCacheScopeKey();
+    if (!dupState.scanning && dupState.hashedItems.length === 0 && dupState.cacheLoadedScope !== scopeKey) {
+      loadDupScanCache(scopeKey);
     }
   }
 
@@ -1581,9 +2012,17 @@
     if (event.key === 'Delete' || event.key === 'Backspace') {
       if (event.repeat) return;
       consume(event);
+      const pathMatch = String(window.location.pathname || '').match(/\/photo\/([^/?#]+)/);
+      const currentPhotoId = pathMatch ? pathMatch[1] : '';
       runAction(
         'deletePhoto',
-        () => actions.deletePhoto({ autoConfirm: settings.autoConfirmDelete }),
+        async () => {
+          const res = await actions.deletePhoto({ autoConfirm: settings.autoConfirmDelete });
+          if (res?.ok && currentPhotoId) {
+            removeDeletedFromState(new Set([currentPhotoId]));
+          }
+          return res;
+        },
         { lock: true }
       );
       return;

@@ -50,12 +50,13 @@
     abortController: null,
     activeTab: 'exact', // 'exact' | 'similar'
     sensitivity: 'normal',
-    scanMode: 'visible',
-    maxPhotos: 250,
+    scanMode: 'autoscroll',
+    maxPhotos: Infinity,
     hashedItems: [],
     results: null,
     confirmBatch: false,
     failedCount: 0,
+    topError: '',
     lastStatusText: 'Bereit — wähle Bereich und starte den Scan in der Rasteransicht.',
   };
 
@@ -642,24 +643,29 @@
     scopeSelect.className = 'gpkp-dup-select';
     scopeSelect.setAttribute('aria-label', 'Scan-Bereich');
     const scopes = [
+      { value: 'all', label: 'Gesamte Galerie (Auto-Scroll)' },
       { value: 'visible', label: 'Aktuelle Ansicht' },
-      { value: 'auto:100', label: 'Auto-Scroll: 100 Fotos' },
-      { value: 'auto:250', label: 'Auto-Scroll: 250 Fotos' },
       { value: 'auto:500', label: 'Auto-Scroll: 500 Fotos' },
-      { value: 'auto:1000', label: 'Auto-Scroll: 1000 Fotos' },
+      { value: 'auto:2000', label: 'Auto-Scroll: 2000 Fotos' },
+      { value: 'auto:5000', label: 'Auto-Scroll: 5000 Fotos' },
     ];
     for (const s of scopes) {
       const opt = document.createElement('option');
       opt.value = s.value;
       opt.textContent = s.label;
+      if (s.value === 'all') opt.selected = true;
       scopeSelect.appendChild(opt);
     }
     scopeSelect.addEventListener('change', () => {
       if (scopeSelect.value === 'visible') {
         dupState.scanMode = 'visible';
+        dupState.maxPhotos = Infinity;
+      } else if (scopeSelect.value === 'all') {
+        dupState.scanMode = 'autoscroll';
+        dupState.maxPhotos = Infinity;
       } else {
         dupState.scanMode = 'autoscroll';
-        dupState.maxPhotos = parseInt(scopeSelect.value.split(':')[1], 10) || 250;
+        dupState.maxPhotos = parseInt(scopeSelect.value.split(':')[1], 10) || 500;
       }
     });
 
@@ -853,19 +859,39 @@
     dupElements.notice.hidden = !actions.isPhotoView();
   }
 
-  function reclusterFromHashedItems() {
+  async function reclusterFromHashedItems(prefix = '') {
     const dupMod = globalThis.GPKPDuplicates;
     if (!dupMod) return;
-    dupState.results = dupMod.clusterDuplicates(dupState.hashedItems, {
-      sensitivity: dupState.sensitivity,
-    });
-    const { exactGroupCount, exactDeletableCount, similarGroupCount, scanned } = dupState.results.stats;
-    const failHint = dupState.failedCount > 0 ? ` (${dupState.failedCount} nicht ladbar)` : '';
-    dupState.lastStatusText = `${scanned} Fotos geprüft${failHint} · ${exactGroupCount} exakt identische Gruppen (${exactDeletableCount} Duplikate) · ${similarGroupCount} sehr ähnliche Gruppen`;
-    if (dupElements) {
-      dupElements.statusText.textContent = dupState.lastStatusText;
+    try {
+      if (dupState.hashedItems.length > 1500 && typeof dupMod.clusterDuplicatesAsync === 'function') {
+        dupState.results = await dupMod.clusterDuplicatesAsync(dupState.hashedItems, {
+          sensitivity: dupState.sensitivity,
+          onProgress: ({ phase, done, total }) => {
+            if (!dupElements || phase !== 'clustering') return;
+            dupElements.statusText.textContent = `Gruppiere exakte & ähnliche Fotos… (${done}/${total})`;
+          },
+        });
+      } else {
+        dupState.results = dupMod.clusterDuplicates(dupState.hashedItems, {
+          sensitivity: dupState.sensitivity,
+        });
+      }
+      const { exactGroupCount, exactDeletableCount, similarGroupCount, scanned } = dupState.results.stats;
+      const failHint =
+        dupState.failedCount > 0
+          ? ` (${dupState.failedCount} nicht ladbar${dupState.topError ? ` – ${dupState.topError}` : ''})`
+          : '';
+      dupState.lastStatusText = `${prefix}${scanned} Fotos geprüft${failHint} · ${exactGroupCount} exakt identische Gruppen (${exactDeletableCount} Duplikate) · ${similarGroupCount} sehr ähnliche Gruppen`;
+      if (dupElements) {
+        dupElements.statusText.textContent = dupState.lastStatusText;
+      }
+      renderDuplicateResults();
+    } catch (err) {
+      console.error('[Keyboard Pro] Clustering-Fehler:', err);
+      if (dupElements) {
+        dupElements.statusText.textContent = `Fehler beim Gruppieren: ${err?.message || err}`;
+      }
     }
-    renderDuplicateResults();
   }
 
   function updateExactStatsAndRender() {
@@ -981,7 +1007,7 @@
     if (!dupElements) return;
     const { tabExact, tabSimilar, batchBtn, confirmBar, confirmText, body, scanBtn } = dupElements;
 
-    scanBtn.textContent = dupState.scanning ? 'Abbrechen' : 'Scan starten';
+    scanBtn.textContent = dupState.scanning ? 'Stoppen & auswerten' : 'Scan starten';
 
     const exactCount = dupState.results?.stats?.exactGroupCount || 0;
     const exactDelCount = dupState.results?.stats?.exactDeletableCount || 0;
@@ -1159,17 +1185,26 @@
       const scanRes = await dupMod.scanPhotos({
         mode: dupState.scanMode,
         maxPhotos: dupState.maxPhotos,
+        startFromTop: dupState.scanMode === 'autoscroll' && !Number.isFinite(dupState.maxPhotos),
         signal: ac.signal,
-        onProgress: ({ phase, done, total }) => {
+        onProgress: ({ phase, discovered, hashed, failed, done, total, scrollPct }) => {
           if (!dupElements) return;
-          if (phase === 'collecting') {
-            const pct = total > 0 ? Math.min(40, Math.round((done / total) * 40)) : 20;
+          if (phase === 'scanning') {
+            const pct =
+              scrollPct !== null && scrollPct !== undefined
+                ? Math.min(92, Math.max(4, Math.round(scrollPct * 0.9)))
+                : total > 0
+                  ? Math.min(92, Math.round((discovered / total) * 90))
+                  : 20;
             dupElements.progressFill.style.width = `${pct}%`;
-            dupElements.statusText.textContent = `Sammle Fotos aus Raster… (${done}${dupState.scanMode === 'autoscroll' ? ` / ${total}` : ''})`;
+            const scrollHint = scrollPct !== null && scrollPct !== undefined ? ` · Scroll ${scrollPct} %` : '';
+            const failHint = failed > 0 ? ` · ${failed} Fehler` : '';
+            dupElements.statusText.textContent = `Scanne Galerie… ${discovered} gefunden · ${hashed} analysiert${failHint}${scrollHint}`;
           } else if (phase === 'hashing') {
-            const pct = total > 0 ? 40 + Math.round((done / total) * 55) : 95;
+            const pct = total > 0 ? Math.min(96, 85 + Math.round((done / total) * 11)) : 95;
             dupElements.progressFill.style.width = `${pct}%`;
-            dupElements.statusText.textContent = `Berechne Bild-Fingerprints… (${done}/${total})`;
+            const failHint = failed > 0 ? ` (${failed} Fehler)` : '';
+            dupElements.statusText.textContent = `Schließe Bild-Fingerprints ab… (${done}/${total})${failHint}`;
           } else if (phase === 'clustering') {
             dupElements.progressFill.style.width = '98%';
             dupElements.statusText.textContent = 'Gruppiere exakte & ähnliche Fotos…';
@@ -1177,17 +1212,33 @@
         },
       });
 
+      dupState.failedCount = scanRes.failedCount || 0;
+      dupState.topError = scanRes.topError || '';
+
+      if (scanRes.failedCount > 0 && Array.isArray(scanRes.sampleErrors) && scanRes.sampleErrors.length > 0) {
+        console.warn('[Keyboard Pro] Nicht ladbare Thumbnails:', {
+          failedCount: scanRes.failedCount,
+          topError: scanRes.topError,
+          samples: scanRes.sampleErrors,
+        });
+      }
+
       if (scanRes.aborted) {
-        dupState.lastStatusText = 'Scan abgebrochen.';
-        dupElements.statusText.textContent = dupState.lastStatusText;
-        dupElements.progressFill.style.width = '0%';
+        if (scanRes.items && scanRes.items.length >= 2) {
+          dupState.hashedItems = scanRes.items;
+          dupElements.progressFill.style.width = '100%';
+          await reclusterFromHashedItems('Scan gestoppt · ');
+        } else {
+          dupState.lastStatusText = 'Scan abgebrochen.';
+          dupElements.statusText.textContent = dupState.lastStatusText;
+          dupElements.progressFill.style.width = '0%';
+        }
         return;
       }
 
       dupState.hashedItems = scanRes.items;
-      dupState.failedCount = scanRes.failedCount || 0;
       dupElements.progressFill.style.width = '100%';
-      reclusterFromHashedItems();
+      await reclusterFromHashedItems();
     } catch (err) {
       console.error('[Keyboard Pro] Duplikat-Scan Fehler:', err);
       dupState.lastStatusText = `Fehler beim Scan: ${err?.message || err}`;

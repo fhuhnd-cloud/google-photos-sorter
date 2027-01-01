@@ -172,7 +172,7 @@
       excludeNav: true,
     },
 
-    // Stapel-Optionsmenü (innerhalb eines geöffneten Foto-Stapels oder Thumbnail-Hover-Menüs)
+    // Stapel-Optionsmenü (nur spezifische Stapel-/Thumbnail-Trigger — niemals die obere „Weitere Optionen“-Toolbar!)
     stackOptionsBtn: {
       labels: [
         'Stapeloptionen',
@@ -180,17 +180,13 @@
         'Stapel verwalten',
         'Optionen für dieses Foto',
         'Miniaturansicht-Menü',
-        'Weitere Optionen',
-        'Optionen',
-        'Menü',
+        'Menü für Miniaturansicht',
         'Stack options',
         'More stack options',
         'Manage stack',
         'Thumbnail menu',
+        'Photo stack options',
         'Photo options',
-        'More options',
-        'Options',
-        'Menu',
       ],
       contains: [
         'stapeloptionen',
@@ -200,9 +196,8 @@
         'miniaturansicht',
         'thumbnail menu',
         'optionen für dieses foto',
+        'photo stack options',
         'photo options',
-        'weitere optionen',
-        'more options',
       ],
       exclude: [],
       roles: 'button, [role="button"]',
@@ -297,19 +292,34 @@
     setTopPickBtn: {
       labels: [
         'Als Top-Foto festlegen',
+        'Als Top-Foto auswählen',
         'Top-Foto festlegen',
         'Als beste Aufnahme festlegen',
         'Als Top-Auswahl festlegen',
         'Als Titelbild festlegen',
         'Als Hauptfoto festlegen',
+        'Als Deckblatt festlegen',
         'Top-Foto',
         'Set as top pick',
+        'Choose as top pick',
+        'Select as top pick',
         'Make top pick',
         'Pick as top photo',
         'Set as cover',
         'Top pick',
       ],
-      contains: ['als top-foto', 'top-foto festlegen', 'beste aufnahme', 'titelbild festlegen', 'hauptfoto festlegen', 'top pick', 'set as cover'],
+      contains: [
+        'als top-foto',
+        'top-foto festlegen',
+        'top-foto',
+        'top foto',
+        'beste aufnahme',
+        'titelbild',
+        'hauptfoto festlegen',
+        'deckblatt',
+        'top pick',
+        'set as cover',
+      ],
       exclude: ['abbrechen', 'cancel'],
       roles: '[role="menuitem"], [role="option"], button, [role="button"]',
       matchText: true,
@@ -319,6 +329,10 @@
     // Nur dieses Foto behalten / Rest des Stapels löschen (r)
     keepOnlyThisBtn: {
       labels: [
+        'Dieses Foto behalten, den Rest löschen',
+        'Dieses behalten, den Rest löschen',
+        'Dieses Foto behalten und den Rest löschen',
+        'Dieses behalten und den Rest löschen',
         'Dieses behalten, Rest löschen',
         'Dieses Foto behalten, Rest löschen',
         'Dieses behalten und Rest löschen',
@@ -330,21 +344,29 @@
         'Übrige löschen',
         'Rest löschen',
         'Keep this, delete rest',
+        'Keep this, delete the rest',
         'Keep this photo, delete rest',
+        'Keep this photo, delete the rest',
         'Keep this and delete rest',
+        'Keep 1, delete the rest',
         'Keep only this',
         'Keep only this photo',
         'Keep this photo',
       ],
       contains: [
+        'den rest löschen',
+        'rest löschen',
+        'behalten, den rest',
+        'behalten und den rest',
         'behalten, rest',
         'behalten und rest',
         'nur dieses behalten',
         'nur dieses foto behalten',
         'andere löschen',
         'übrige löschen',
-        'keep this, delete rest',
+        'keep this, delete',
         'keep only this',
+        'delete the rest',
         'delete rest',
       ],
       exclude: ['abbrechen', 'cancel'],
@@ -356,6 +378,10 @@
     // Bestätigungsbutton für „Nur dieses behalten“ im Dialog
     confirmKeepOnlyThisBtn: {
       labels: [
+        'Dieses Foto behalten, den Rest löschen',
+        'Dieses behalten, den Rest löschen',
+        'Dieses Foto behalten und den Rest löschen',
+        'Dieses behalten und den Rest löschen',
         'Nur dieses behalten',
         'Dieses behalten, Rest löschen',
         'In Papierkorb verschieben',
@@ -364,6 +390,9 @@
         'Löschen',
         'Keep only this',
         'Keep this, delete rest',
+        'Keep this, delete the rest',
+        'Keep this photo, delete the rest',
+        'Keep 1, delete the rest',
         'Move to trash',
         'Move to bin',
         'Keep',
@@ -371,9 +400,13 @@
       ],
       contains: [
         'nur dieses behalten',
+        'behalten, den rest',
+        'behalten und den rest',
         'behalten, rest',
+        'den rest löschen',
         'keep only this',
-        'keep this, delete rest',
+        'keep this, delete',
+        'delete the rest',
         'papierkorb verschieben',
         'move to trash',
         'move to bin',
@@ -1116,12 +1149,20 @@
   }
 
   /**
-   * Liefert alle aktuell offenen, sichtbaren Menüs / Listboxen.
+   * Liefert alle aktuell offenen, sichtbaren Menüs / Listboxen (inkl. 0×0-Wrapper von Google Wiz/MDC).
    */
   function getOpenMenus() {
-    return Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]')).filter(
-      (el) => !isExtensionElement(el) && isElementUsable(el, { ignoreViewport: true })
-    );
+    return Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]')).filter((el) => {
+      if (isExtensionElement(el) || !el.isConnected) return false;
+      if (el.hidden || el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+      const style = window.getComputedStyle(el);
+      if (!style || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        return false;
+      }
+      if (isElementUsable(el, { ignoreViewport: true })) return true;
+      const items = el.querySelectorAll('[role="menuitem"], [role="option"], button, [role="button"], li');
+      return Array.from(items).some((child) => isElementUsable(child, { ignoreViewport: true }));
+    });
   }
 
   /**
@@ -1167,15 +1208,28 @@
 
   /**
    * Erkennt heuristisch, ob wir uns gerade in der Einzelbild-Ansicht befinden.
+   * Schützt vor Fehlalarmen auf der Rasteransicht (z. B. „Nächstes“-Button im Erinnerungen-Karussell).
    */
   function isPhotoView() {
     const path = String(window.location.pathname || '');
     if (path.includes('/photo/') || path.includes('/share/')) return true;
-    return Boolean(
-      findBestElement(SELECTORS.prevPhoto) ||
-        findBestElement(SELECTORS.nextPhoto) ||
-        findBestElement(SELECTORS.favoriteBtn)
+    if (findBestElement(SELECTORS.favoriteBtn)) return true;
+
+    const hasPrevOrNext = Boolean(
+      findBestElement(SELECTORS.prevPhoto) || findBestElement(SELECTORS.nextPhoto)
     );
+    if (!hasPrevOrNext) return false;
+
+    const visibleGridLinks = Array.from(document.querySelectorAll('a[href*="/photo/"]')).filter(
+      (a) =>
+        !isExtensionElement(a) &&
+        !isNavElement(a) &&
+        !a.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') &&
+        isElementUsable(a)
+    );
+    if (visibleGridLinks.length >= 4) return false;
+
+    return Boolean(getMainViewerPhotoElement());
   }
 
   // ---------------------------------------------------------------------------
@@ -1937,6 +1991,26 @@
   }
 
   /**
+   * Bereinigt Medien-URLs und verwirft Platzhalter (`data:`, `javascript:`, `about:`).
+   */
+  function sanitizeMediaUrl(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    let trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('//')) {
+      trimmed = `https:${trimmed}`;
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('data:') || lower.startsWith('javascript:') || lower.startsWith('about:')) {
+      return '';
+    }
+    if (lower.startsWith('https://') || lower.startsWith('http://') || lower.startsWith('blob:')) {
+      return trimmed;
+    }
+    return '';
+  }
+
+  /**
    * Extrahiert den stabilen Basis-Schlüssel einer Google-Fotos-Bild-URL (vor `=w...-h...`).
    */
   function extractMediaKey(url) {
@@ -1944,7 +2018,7 @@
     const trimmed = url.trim();
     if (!trimmed || trimmed.startsWith('data:')) return '';
     const eqIdx = trimmed.indexOf('=');
-    if (eqIdx > 0 && /googleusercontent\.com|ggpht\.com|photos\.google\.com/i.test(trimmed)) {
+    if (eqIdx > 0 && /googleusercontent\.com|usercontent\.google\.com|ggpht\.com|photos\.google\.com/i.test(trimmed)) {
       return trimmed.slice(0, eqIdx);
     }
     const qIdx = trimmed.indexOf('?');
@@ -1960,32 +2034,42 @@
     return m ? m[1] : '';
   }
 
+  function extractCssBgUrl(el) {
+    if (!el) return '';
+    const style = window.getComputedStyle(el);
+    const bg = style?.backgroundImage || el.style?.backgroundImage || '';
+    if (bg && bg !== 'none' && bg.includes('url(')) {
+      const m = bg.match(/url\(["']?([^"')]+)["']?\)/i);
+      if (m && m[1]) return sanitizeMediaUrl(m[1]);
+    }
+    return '';
+  }
+
   /**
    * Liest die Bild-URL eines Elements aus (`<img>`, Kind-`<img>` oder CSS `background-image`).
    */
   function getElementMediaUrl(el) {
     if (!el || el.nodeType !== 1) return '';
     if (el.tagName === 'IMG') {
-      return el.currentSrc || el.src || el.getAttribute('src') || '';
+      return sanitizeMediaUrl(el.currentSrc) || sanitizeMediaUrl(el.src) || sanitizeMediaUrl(el.getAttribute('src'));
     }
-    const style = window.getComputedStyle(el);
-    const bg = style?.backgroundImage || el.style?.backgroundImage || '';
-    if (bg && bg !== 'none') {
-      const m = bg.match(/url\(["']?([^"')]+)["']?\)/i);
-      if (m && m[1]) return m[1];
+
+    const ownBg = extractCssBgUrl(el);
+    if (ownBg) return ownBg;
+
+    const imgs = el.querySelectorAll('img');
+    for (const img of imgs) {
+      const url =
+        sanitizeMediaUrl(img.currentSrc) ||
+        sanitizeMediaUrl(img.src) ||
+        sanitizeMediaUrl(img.getAttribute('src'));
+      if (url) return url;
     }
-    const img = el.querySelector('img');
-    if (img) {
-      return img.currentSrc || img.src || img.getAttribute('src') || '';
-    }
-    const bgChild = Array.from(el.querySelectorAll('div, span')).slice(0, 6).find((child) => {
-      const cbg = window.getComputedStyle(child)?.backgroundImage || child.style?.backgroundImage || '';
-      return cbg && cbg.includes('url(');
-    });
-    if (bgChild) {
-      const cbg = window.getComputedStyle(bgChild)?.backgroundImage || bgChild.style?.backgroundImage || '';
-      const m = cbg.match(/url\(["']?([^"')]+)["']?\)/i);
-      if (m && m[1]) return m[1];
+
+    const bgChildren = Array.from(el.querySelectorAll('div, span')).slice(0, 12);
+    for (const child of bgChildren) {
+      const url = extractCssBgUrl(child);
+      if (url) return url;
     }
     return '';
   }
@@ -2298,20 +2382,70 @@
   }
 
   const SUBMENU_MORE_SPEC = {
-    labels: ['Mehr', 'Weitere Optionen', 'Weitere Aktionen', 'More', 'More options', 'More actions'],
-    contains: ['weitere optionen', 'more options', 'weitere aktionen', 'more actions'],
+    labels: ['Mehr', 'Mehr Optionen', 'Weitere Optionen', 'Weitere Aktionen', 'More', 'More options', 'More actions'],
+    contains: ['mehr', 'more', 'weitere optionen', 'more options', 'weitere aktionen', 'more actions'],
     exclude: [],
     roles: '[role="menuitem"], [role="option"], button, [role="button"]',
     matchText: true,
     excludeNav: true,
   };
 
+  const FILMSTRIP_TRIGGER_SELECTOR =
+    'button, [role="button"], [aria-haspopup="menu"], [aria-haspopup="true"], [jsaction][aria-label], [jsaction][data-tooltip], [tabindex="0"][aria-label], [tabindex="0"][data-tooltip]';
+
+  function hasExplicitMenuHint(btn) {
+    if (!btn) return false;
+    const hasPopup = btn.getAttribute('aria-haspopup');
+    if (hasPopup === 'menu' || hasPopup === 'true') return true;
+    const lbl = normalize(getPrimaryLabel(btn));
+    if (!lbl) return false;
+    return (
+      SELECTORS.stackOptionsBtn.labels.map(normalize).includes(lbl) ||
+      lbl.includes('option') ||
+      lbl.includes('menü') ||
+      lbl.includes('menu') ||
+      lbl.includes('mehr') ||
+      lbl.includes('more') ||
+      lbl === 'more_vert' ||
+      lbl === 'more_horiz'
+    );
+  }
+
+  function isElementConnectedAndNotDisplayNone(el) {
+    if (!el || el.nodeType !== 1 || !el.isConnected) return false;
+    if (el.hidden || el.closest('[hidden], [inert]')) return false;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none') return false;
+    return true;
+  }
+
+  async function closeOpenedMenuReliably(menuEl, triggerEl) {
+    dispatchSyntheticKey('Escape', 'Escape', 27, menuEl || document.activeElement || document.body);
+    dispatchSyntheticKey('Escape', 'Escape', 27, document.activeElement || document.body);
+    dispatchSyntheticKey('Escape', 'Escape', 27, document.body);
+
+    const closedByEsc = await waitForCondition(
+      () => !menuEl?.isConnected || !getOpenMenus().includes(menuEl),
+      { timeoutMs: 100 }
+    );
+    if (closedByEsc) return;
+
+    if (triggerEl && triggerEl.isConnected) {
+      simulateClick(triggerEl);
+      await waitForCondition(
+        () => !menuEl?.isConnected || !getOpenMenus().includes(menuEl),
+        { timeoutMs: 100 }
+      );
+    }
+  }
+
   /**
    * Sammelt potenzielle Drei-Punkte-Menü-Buttons am unteren Stapel-Filmstrip in strikter Priorität
-   * (akzeptiert explizit `opacity: 0` Hover-Buttons, schließt obere Toolbar-Buttons bewusst aus).
+   * (unterstützt CSS-Hover-versteckte Buttons und schließt die obere Toolbar komplett aus).
    */
   function collectFilmstripMenuTriggers(strip, activeItem) {
     const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const topToolbarCutoff = Math.min(140, vh * 0.25);
     const thumbSet = new Set(strip.items);
     const activeRect = activeItem.getBoundingClientRect();
     const activeCx = activeRect.left + activeRect.width / 2;
@@ -2319,31 +2453,59 @@
     const seen = new Set();
     const ordered = [];
 
-    const isTriggerCandidate = (btn) => {
+    const isFilmstripTriggerCandidate = (btn, { allowCssHoverHidden = false } = {}) => {
       if (!btn || seen.has(btn) || thumbSet.has(btn)) return false;
       if (isExtensionElement(btn) || isNavElement(btn)) return false;
-      if (btn.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return false;
-      if (!isElementUsable(btn, { ignoreViewport: true })) return false;
-      return true;
+      if (btn.closest('header, [role="banner"], [role="dialog"], [role="alertdialog"], [role="menu"]')) {
+        return false;
+      }
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return false;
+      if (strip.items.some((t) => btn.contains(t))) return false;
+
+      const r = btn.getBoundingClientRect();
+      if (r && r.height > 0 && r.top < topToolbarCutoff) return false;
+
+      if (!allowCssHoverHidden) {
+        return isElementUsable(btn, { ignoreViewport: true });
+      }
+      return isElementConnectedAndNotDisplayNone(btn);
     };
 
     const scoreTrigger = (btn) => {
       let score = 0;
       const lbl = normalize(getPrimaryLabel(btn));
+      const textNorm = normalize(btn.textContent || '');
       const hasPopup = btn.getAttribute('aria-haspopup') === 'menu' || btn.getAttribute('aria-haspopup') === 'true';
-      if (hasPopup) score += 45;
+      if (hasPopup) score += 50;
       if (btn.getAttribute('aria-expanded') !== null) score += 25;
-      if (lbl && (SELECTORS.stackOptionsBtn.labels.map(normalize).includes(lbl) || lbl.includes('option') || lbl.includes('menü') || lbl.includes('menu'))) {
-        score += 35;
+      if (
+        lbl &&
+        (SELECTORS.stackOptionsBtn.labels.map(normalize).includes(lbl) ||
+          lbl.includes('option') ||
+          lbl.includes('menü') ||
+          lbl.includes('menu') ||
+          lbl.includes('mehr') ||
+          lbl.includes('more') ||
+          textNorm === 'more_vert' ||
+          textNorm === 'more_horiz')
+      ) {
+        score += 40;
       }
       const r = btn.getBoundingClientRect();
+      if (btn.querySelector?.('svg') && r.width > 0 && r.width <= 60 && r.height > 0 && r.height <= 60) {
+        score += 15;
+      }
+      const style = window.getComputedStyle(btn);
+      if (style?.visibility === 'hidden') {
+        score -= 15;
+      }
       const dist = Math.abs(r.left + r.width / 2 - activeCx);
       score -= Math.min(30, dist / 25);
       return score;
     };
 
     const addBucket = (elements) => {
-      const unique = Array.from(elements).filter(isTriggerCandidate);
+      const unique = Array.from(elements).filter((el) => !seen.has(el));
       unique.sort((a, b) => scoreTrigger(b) - scoreTrigger(a));
       for (const el of unique) {
         seen.add(el);
@@ -2351,83 +2513,114 @@
       }
     };
 
-    // Priorität 1: innerhalb des aktiven Thumbnails oder seiner direkten Wrapper (1–2 Ebenen)
+    // Priorität 1: innerhalb des aktiven Thumbnails oder seiner bis zu 3 direkten Einzel-Wrapper
     const tier1 = [];
-    for (const root of [activeItem, activeItem.parentElement, activeItem.parentElement?.parentElement]) {
-      if (!root || root === document.body || root === document.documentElement) continue;
-      // Keine Container durchsuchen, die mehrere Thumbnails enthalten (die kommen in Priorität 2)
-      const containedThumbs = strip.items.filter((t) => root.contains(t)).length;
-      if (root !== activeItem && containedThumbs > 1) continue;
-      tier1.push(...root.querySelectorAll('button, [role="button"]'));
+    let cur = activeItem;
+    for (let depth = 0; depth <= 3 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
+      const containedThumbs = strip.items.filter((t) => cur.contains(t)).length;
+      if (cur !== activeItem && containedThumbs > 1) break;
+      for (const el of cur.querySelectorAll(FILMSTRIP_TRIGGER_SELECTOR)) {
+        if (isFilmstripTriggerCandidate(el, { allowCssHoverHidden: true })) {
+          tier1.push(el);
+        }
+      }
+      cur = cur.parentElement;
     }
     addBucket(tier1);
 
-    // Priorität 2: innerhalb des Filmstrip-Containers oder seines direkten Elterncontainers
+    // Priorität 2: innerhalb des Filmstrip-Containers oder bis zu 2 Elterncontainer
     const tier2 = [];
-    for (const root of [strip.container, strip.container?.parentElement]) {
-      if (!root || root === document.body || root === document.documentElement) continue;
-      tier2.push(...root.querySelectorAll('button, [role="button"]'));
+    let sCur = strip.container;
+    for (let depth = 0; depth <= 2 && sCur && sCur !== document.body && sCur !== document.documentElement; depth++) {
+      for (const el of sCur.querySelectorAll(FILMSTRIP_TRIGGER_SELECTOR)) {
+        const allowHidden = hasExplicitMenuHint(el);
+        if (isFilmstripTriggerCandidate(el, { allowCssHoverHidden: allowHidden })) {
+          tier2.push(el);
+        }
+      }
+      sCur = sCur.parentElement;
     }
     addBucket(tier2);
 
-    // Priorität 3: beliebige Buttons in den unteren 42% des Viewports (verhindert Auswahl der oberen Toolbar!)
-    const tier3 = Array.from(document.querySelectorAll('button, [role="button"]')).filter((btn) => {
-      if (!isTriggerCandidate(btn)) return false;
-      const r = btn.getBoundingClientRect();
-      return r.top >= vh * 0.58;
-    });
+    // Priorität 3: beliebige nutzbare Trigger in der unteren Viewport-Hälfte (ohne header/nav)
+    const tier3 = [];
+    for (const el of document.querySelectorAll(FILMSTRIP_TRIGGER_SELECTOR)) {
+      if (!isFilmstripTriggerCandidate(el, { allowCssHoverHidden: false })) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top >= vh * 0.50) {
+        tier3.push(el);
+      }
+    }
     addBucket(tier3);
 
     return ordered;
   }
 
   /**
-   * Sucht nach Hover über dem aktiven Stapel-Thumbnail den dazugehörigen Menü-Button
-   * (inkl. 2-stufigem Untermenü wie „Mehr“ → „Dieses behalten, Rest löschen“).
+   * Sucht nach Fokus & Hover über dem aktiven Stapel-Thumbnail den dazugehörigen Menü-Button
+   * (inkl. 2-stufigem Untermenü wie „Mehr“ → „Dieses Foto behalten, den Rest löschen“).
    */
   async function openThumbnailMenuAndClick(strip, itemSpec) {
     if (!strip || !strip.items || strip.items.length === 0) return { ok: false };
     const activeIdx = findActiveStackIndex(strip);
     const activeItem = strip.items[activeIdx];
 
-    simulateHover(activeItem);
-    if (activeItem.parentElement) simulateHover(activeItem.parentElement);
-    if (activeItem.parentElement?.parentElement && activeItem.parentElement.parentElement !== document.body) {
-      simulateHover(activeItem.parentElement.parentElement);
+    activeItem.focus?.();
+    let hoverCur = activeItem;
+    for (let depth = 0; depth <= 3 && hoverCur && hoverCur !== document.body && hoverCur !== document.documentElement; depth++) {
+      const containedThumbs = strip.items.filter((t) => hoverCur.contains(t)).length;
+      if (hoverCur !== activeItem && containedThumbs > 1) break;
+      simulateHover(hoverCur);
+      hoverCur = hoverCur.parentElement;
     }
 
-    // Kurz warten, damit Hover-basierte Drei-Punkte-Buttons ins DOM gerendert werden
+    // Kurz warten, damit Hover-/Focus-basierte Drei-Punkte-Buttons ins DOM gerendert werden
     const triggers = await waitForCondition(
       () => {
         const list = collectFilmstripMenuTriggers(strip, activeItem);
         return list.length > 0 ? list : null;
       },
-      { root: strip.container?.parentElement || document.body, timeoutMs: 220 }
+      { root: strip.container?.parentElement || document.body, timeoutMs: 240 }
     );
 
     if (!triggers || triggers.length === 0) {
-      return { ok: false, reason: 'thumb-menu-trigger-not-found' };
+      return { ok: false, reason: 'thumb-menu-trigger-not-found', triggerCount: 0 };
     }
 
-    const maxTries = Math.min(3, triggers.length);
+    const maxTries = Math.min(5, triggers.length);
     for (let i = 0; i < maxTries; i++) {
       const trigger = triggers[i];
       const beforeMenus = new Set(getOpenMenus());
+      const beforeDialogs = new Set(getOpenGoogleDialogs());
       simulateClick(trigger);
 
-      const openedMenu = await waitForCondition(
+      const opened = await waitForCondition(
         () => {
+          const directItem = findBestElement(itemSpec);
+          if (directItem) return { kind: 'direct', item: directItem };
+
           const menus = getOpenMenus();
-          const fresh = menus.filter((m) => !beforeMenus.has(m));
-          if (fresh.length > 0) return fresh[fresh.length - 1];
-          return menus.length > 0 ? menus[menus.length - 1] : null;
+          const freshMenus = menus.filter((m) => !beforeMenus.has(m));
+          if (freshMenus.length > 0) return { kind: 'menu', menu: freshMenus[freshMenus.length - 1] };
+
+          const dialogs = getOpenGoogleDialogs();
+          const freshDialogs = dialogs.filter((d) => !beforeDialogs.has(d));
+          if (freshDialogs.length > 0) return { kind: 'menu', menu: freshDialogs[freshDialogs.length - 1] };
+
+          return null;
         },
-        { timeoutMs: 900 }
+        { timeoutMs: 750 }
       );
 
-      if (!openedMenu) continue;
+      if (!opened) continue;
 
-      let item = findBestElement(itemSpec, { root: openedMenu });
+      if (opened.kind === 'direct') {
+        simulateClick(opened.item);
+        return { ok: true, element: opened.item, label: getPrimaryLabel(opened.item) };
+      }
+
+      const openedMenu = opened.menu;
+      const item = findBestElement(itemSpec, { root: openedMenu });
       if (item) {
         simulateClick(item);
         return { ok: true, element: item, label: getPrimaryLabel(item) };
@@ -2443,17 +2636,19 @@
         const subMatch = await waitForCondition(
           () => {
             const menus = getOpenMenus();
-            const orderedMenus = [
+            const dialogs = getOpenGoogleDialogs();
+            const orderedRoots = [
               ...menus.filter((m) => !prevMenus.has(m)),
               ...menus.filter((m) => prevMenus.has(m)),
+              ...dialogs,
             ];
-            for (const m of orderedMenus) {
-              const found = findBestElement(itemSpec, { root: m });
+            for (const rootEl of orderedRoots) {
+              const found = findBestElement(itemSpec, { root: rootEl });
               if (found) return found;
             }
-            return null;
+            return findBestElement(itemSpec);
           },
-          { timeoutMs: 900 }
+          { timeoutMs: 800 }
         );
 
         if (subMatch) {
@@ -2462,56 +2657,59 @@
         }
       }
 
-      // Falsches Menü sauber schließen und nächsten Kandidaten probieren
-      dispatchSyntheticKey('Escape', 'Escape', 27, document.activeElement || document.body);
-      await waitForCondition(() => !openedMenu.isConnected || !isElementUsable(openedMenu, { ignoreViewport: true }), {
-        timeoutMs: 180,
-      });
+      // Falsches Menü zuverlässig schließen und nächsten Kandidaten probieren
+      await closeOpenedMenuReliably(openedMenu, trigger);
     }
 
-    return { ok: false, reason: 'thumb-menu-item-not-found' };
+    return { ok: false, reason: 'thumb-menu-item-not-found', triggerCount: triggers.length };
   }
 
   /**
    * Setzt im geöffneten Stapel das aktuelle Foto als Top-Foto (`t`) oder behält nur dieses (`r`).
+   * Öffnet bewusst NIEMALS das Drei-Punkte-Menü oben rechts.
    */
   async function handleTopPick({ mode = 'setTopPick', autoConfirmDelete = true } = {}) {
     const keepOnly = mode === 'keepOnlyThis';
     const spec = keepOnly ? SELECTORS.keepOnlyThisBtn : SELECTORS.setTopPickBtn;
     let triggered = false;
+    let lastDetail = mode;
 
+    // Schritt 1: Direkter Button (falls bereits sichtbar)
     const directBtn = findBestElement(spec);
     if (directBtn) {
       simulateClick(directBtn);
       triggered = true;
     }
 
-    // Schritt 2: Untere Filmstrip-Hover-Menüs zuerst prüfen (nie die obere Toolbar vorziehen!)
+    // Schritt 2: Untere Filmstrip-Hover-Menüs am aktiven Stapel-Thumbnail
     if (!triggered) {
       const strip = findOpenStackStrip();
       if (strip && strip.items.length >= 2) {
         const thumbRes = await openThumbnailMenuAndClick(strip, spec);
         triggered = thumbRes.ok;
+        if (!triggered) {
+          lastDetail = `${mode}:${thumbRes.reason || 'failed'}(triggers=${thumbRes.triggerCount ?? 0})`;
+        }
+      } else {
+        lastDetail = `${mode}:no-open-strip`;
       }
     }
 
-    // Schritt 3: Globales Stapel-Optionsmenü / Weitere Optionen als letzter Fallback
+    // Schritt 3: Nur spezifisches Stapel-Optionsmenü (niemals obere „Weitere Optionen“-Toolbar!)
     if (!triggered) {
       const menuRes = await openMenuAndClick(SELECTORS.stackOptionsBtn, spec);
       triggered = menuRes.ok;
-    }
-
-    if (!triggered) {
-      const moreRes = await openMenuAndClick(SELECTORS.moreOptionsBtn, spec);
-      triggered = moreRes.ok;
+      if (!triggered && menuRes.reason !== 'menu-trigger-not-found') {
+        lastDetail = `${mode}:stack-options-${menuRes.reason}`;
+      }
     }
 
     if (!triggered) {
       return {
         ok: false,
-        message: '⚠️ Stapel-Aktion nicht gefunden (Stapel geöffnet?)',
+        message: '⚠️ Stapel-Menü nicht gefunden (Stapel geöffnet? Debug-Modus zeigt Details)',
         tone: 'warning',
-        detail: mode,
+        detail: lastDetail,
       };
     }
 
@@ -2940,7 +3138,14 @@
       const photoId = extractPhotoIdFromUrl(href);
       if (!photoId || seenIds.has(photoId)) continue;
 
-      const thumbUrl = getElementMediaUrl(tile) || getElementMediaUrl(tile.parentElement);
+      let thumbUrl = getElementMediaUrl(tile);
+      if (
+        !thumbUrl &&
+        tile.parentElement &&
+        tile.parentElement.querySelectorAll('a[href*="/photo/"]').length <= 1
+      ) {
+        thumbUrl = getElementMediaUrl(tile.parentElement);
+      }
       if (!thumbUrl) continue;
 
       const ariaLabel =

@@ -249,13 +249,29 @@
     return dist;
   }
 
-  function computeRgbMetrics(rgbA, rgbB) {
+  function popcnt32(v) {
+    let x = v >>> 0;
+    x = x - ((x >>> 1) & 0x55555555);
+    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+    x = (x + (x >>> 4)) & 0x0f0f0f0f;
+    return ((x * 0x01010101) >>> 24) >>> 0;
+  }
+
+  function parseHex64ToPair(hex) {
+    if (typeof hex !== 'string' || hex.length !== 16) return null;
+    const hi = parseInt(hex.slice(0, 8), 16);
+    const lo = parseInt(hex.slice(8, 16), 16);
+    if (Number.isNaN(hi) || Number.isNaN(lo)) return null;
+    return [hi >>> 0, lo >>> 0];
+  }
+
+  function computeRgbMetrics(rgbA, rgbB, scratchDiffs = null) {
     if (!rgbA || !rgbB || rgbA.length !== rgbB.length || rgbA.length === 0) {
       return { mae: 255, p95: 255 };
     }
     const n = rgbA.length;
     let sum = 0;
-    const diffs = new Uint8Array(n);
+    const diffs = scratchDiffs && scratchDiffs.length === n ? scratchDiffs : new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       const d = Math.abs(rgbA[i] - rgbB[i]);
       diffs[i] = d;
@@ -281,6 +297,12 @@
     }
     const denom = Math.sqrt(normA) * Math.sqrt(normB);
     return denom > 0 ? dot / denom : 0;
+  }
+
+  function toUint8Rgb(rgb) {
+    if (!rgb) return null;
+    if (rgb instanceof Uint8Array) return rgb;
+    return Uint8Array.from(rgb);
   }
 
   /**
@@ -362,27 +384,92 @@
     return (b.gridOrder || 0) - (a.gridOrder || 0);
   }
 
-  /**
-   * Gruppiert gehashte Fotos streng getrennt in `exactGroups` und `similarGroups`.
-   */
-  function clusterDuplicates(items, { sensitivity = 'normal' } = {}) {
-    const valid = (items || []).filter((item) => item && item.fingerprint && item.fingerprint.ok !== false);
-    const n = valid.length;
+  function preparePackedItems(items) {
+    const valid = (items || [])
+      .filter((item) => item && item.fingerprint && item.fingerprint.ok !== false)
+      .sort((a, b) => (a.fingerprint.aspect || 1) - (b.fingerprint.aspect || 1));
 
-    const exactUf = new UnionFind(n);
-    const similarPairs = [];
+    const n = valid.length;
+    const aspects = new Float32Array(n);
+    const dHi = new Uint32Array(n);
+    const dLo = new Uint32Array(n);
+    const vHi = new Uint32Array(n);
+    const vLo = new Uint32Array(n);
+    const hashValid = new Uint8Array(n);
+    const rgbs = new Array(n);
+    let rgbLen = 0;
 
     for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        const match = classifyPair(valid[i].fingerprint, valid[j].fingerprint, sensitivity);
-        if (!match) continue;
-        if (match.category === 'exact') {
-          exactUf.union(i, j);
-        } else {
-          similarPairs.push({ i, j, similarity: match.similarity });
-        }
+      const fp = valid[i].fingerprint;
+      aspects[i] = fp.aspect || 1;
+      const dp = parseHex64ToPair(fp.dHashHex);
+      const vp = parseHex64ToPair(fp.vHashHex);
+      if (dp && vp) {
+        dHi[i] = dp[0];
+        dLo[i] = dp[1];
+        vHi[i] = vp[0];
+        vLo[i] = vp[1];
+        hashValid[i] = 1;
+      }
+      const rgb = toUint8Rgb(fp.rgb16);
+      rgbs[i] = rgb;
+      if (rgb && rgb.length > rgbLen) rgbLen = rgb.length;
+    }
+
+    const scratchDiffs = rgbLen > 0 ? new Uint8Array(rgbLen) : null;
+    return { valid, n, packed: { aspects, dHi, dLo, vHi, vLo, hashValid, rgbs, scratchDiffs } };
+  }
+
+  function classifyPackedPair(i, j, valid, packed, preset, maxAllowedAspect, maxAllowedHamming) {
+    const fpA = valid[i].fingerprint;
+    const fpB = valid[j].fingerprint;
+    let hammingTotal;
+
+    if (packed.hashValid[i] && packed.hashValid[j]) {
+      hammingTotal =
+        popcnt32(packed.dHi[i] ^ packed.dHi[j]) +
+        popcnt32(packed.dLo[i] ^ packed.dLo[j]) +
+        popcnt32(packed.vHi[i] ^ packed.vHi[j]) +
+        popcnt32(packed.vLo[i] ^ packed.vLo[j]);
+    } else {
+      hammingTotal =
+        hammingDistanceHex(fpA.dHashHex, fpB.dHashHex) +
+        hammingDistanceHex(fpA.vHashHex, fpB.vHashHex);
+    }
+
+    if (hammingTotal > maxAllowedHamming) return null;
+
+    const aspectA = packed.aspects[i];
+    const aspectB = packed.aspects[j];
+    const maxAspect = Math.max(aspectA, aspectB, 0.001);
+    const aspectDiff = Math.abs(aspectA - aspectB) / maxAspect;
+    if (aspectDiff > maxAllowedAspect) return null;
+
+    const { mae, p95 } = computeRgbMetrics(packed.rgbs[i], packed.rgbs[j], packed.scratchDiffs);
+
+    // Kategorie 1: Exakt identisch
+    if (aspectDiff <= 0.015 && hammingTotal <= 2 && mae <= 2.8 && p95 <= 9) {
+      const similarity = mae <= 0.8 ? 100 : 99;
+      return { category: 'exact', similarity, hammingTotal, mae };
+    }
+
+    // Kategorie 2: Sehr ähnlich
+    if (aspectDiff <= preset.maxAspectDiff && hammingTotal <= preset.maxHamming && mae <= preset.maxMae) {
+      const histSim = computeHistogramSimilarity(fpA.colorHist, fpB.colorHist);
+      if (histSim >= preset.minHist) {
+        const scoreHash = 1 - hammingTotal / Math.max(1, preset.maxHamming * 1.4);
+        const scoreMae = 1 - mae / Math.max(1, preset.maxMae * 1.4);
+        const rawPct = (scoreHash * 0.45 + scoreMae * 0.3 + histSim * 0.25) * 100;
+        const similarity = Math.max(75, Math.min(98, Math.round(rawPct)));
+        return { category: 'similar', similarity, hammingTotal, mae };
       }
     }
+
+    return null;
+  }
+
+  function finalizeClusters(valid, exactUf, similarPairs) {
+    const n = valid.length;
 
     // Exakte Gruppen aufbauen (jedes Duplikat-Paar nach früherem Zeitstempel sortiert)
     const exactBuckets = new Map();
@@ -491,8 +578,78 @@
     };
   }
 
+  /**
+   * Gruppiert gehashte Fotos streng getrennt in `exactGroups` und `similarGroups`
+   * (optimiert über nach Seitenverhältnis sortierte Fenster + 128-Bit-Hamming via Uint32Array).
+   */
+  function clusterDuplicates(items, { sensitivity = 'normal' } = {}) {
+    const preset = SIMILAR_PRESETS[sensitivity] || SIMILAR_PRESETS.normal;
+    const maxAllowedAspect = Math.max(0.015, preset.maxAspectDiff);
+    const maxAllowedHamming = Math.max(2, preset.maxHamming);
+    const aspectLimitRatio = 1 / Math.max(0.05, 1 - maxAllowedAspect) + 1e-4;
+
+    const { valid, n, packed } = preparePackedItems(items);
+    const exactUf = new UnionFind(n);
+    const similarPairs = [];
+
+    for (let i = 0; i < n; i++) {
+      const aspectLimit = Math.max(packed.aspects[i], 0.001) * aspectLimitRatio;
+      for (let j = i + 1; j < n; j++) {
+        if (packed.aspects[j] > aspectLimit) break;
+        const match = classifyPackedPair(i, j, valid, packed, preset, maxAllowedAspect, maxAllowedHamming);
+        if (!match) continue;
+        if (match.category === 'exact') {
+          exactUf.union(i, j);
+        } else {
+          similarPairs.push({ i, j, similarity: match.similarity });
+        }
+      }
+    }
+
+    return finalizeClusters(valid, exactUf, similarPairs);
+  }
+
+  /**
+   * Zeitscheiben-basiertes Clustering für sehr große Galerien (blockiert den Browser-Tab nicht).
+   */
+  async function clusterDuplicatesAsync(items, { sensitivity = 'normal', signal, onProgress } = {}) {
+    const preset = SIMILAR_PRESETS[sensitivity] || SIMILAR_PRESETS.normal;
+    const maxAllowedAspect = Math.max(0.015, preset.maxAspectDiff);
+    const maxAllowedHamming = Math.max(2, preset.maxHamming);
+    const aspectLimitRatio = 1 / Math.max(0.05, 1 - maxAllowedAspect) + 1e-4;
+
+    const { valid, n, packed } = preparePackedItems(items);
+    const exactUf = new UnionFind(n);
+    const similarPairs = [];
+
+    let sliceStart = Date.now();
+    for (let i = 0; i < n; i++) {
+      if (signal?.aborted) break;
+      const aspectLimit = Math.max(packed.aspects[i], 0.001) * aspectLimitRatio;
+      for (let j = i + 1; j < n; j++) {
+        if (packed.aspects[j] > aspectLimit) break;
+        const match = classifyPackedPair(i, j, valid, packed, preset, maxAllowedAspect, maxAllowedHamming);
+        if (!match) continue;
+        if (match.category === 'exact') {
+          exactUf.union(i, j);
+        } else {
+          similarPairs.push({ i, j, similarity: match.similarity });
+        }
+      }
+
+      if (Date.now() - sliceStart >= 20) {
+        onProgress?.({ phase: 'clustering', done: i + 1, total: n });
+        await delay(0, signal);
+        sliceStart = Date.now();
+      }
+    }
+
+    onProgress?.({ phase: 'clustering', done: n, total: n });
+    return finalizeClusters(valid, exactUf, similarPairs);
+  }
+
   // ---------------------------------------------------------------------------
-  // Live-Raster-Scan & Service-Worker-Hashing
+  // Pipelined Live-Raster-Scan & Service-Worker-Hashing (ganze Galerie)
   // ---------------------------------------------------------------------------
 
   async function requestImageHash(url) {
@@ -530,7 +687,37 @@
     });
   }
 
-  async function collectGridEntries({ mode = 'visible', maxPhotos = 250, signal, onProgress }) {
+  function getHostLabel(rawUrl) {
+    try {
+      return new URL(rawUrl).hostname || 'unbekannt';
+    } catch (_) {
+      return 'ungültige URL';
+    }
+  }
+
+  function pickTopError(errorCounts) {
+    let bestMsg = '';
+    let bestCount = 0;
+    for (const [msg, count] of errorCounts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestMsg = msg;
+      }
+    }
+    return bestMsg;
+  }
+
+  /**
+   * Führt einen lokalen Scan mit parallelem Scrolling & Hashing (6 Worker-Pipeline) durch.
+   * Funktioniert sowohl für die aktuelle Ansicht als auch für komplette Galerien (`maxPhotos: Infinity`).
+   */
+  async function scanPhotos({
+    mode = 'autoscroll',
+    maxPhotos = Infinity,
+    startFromTop = false,
+    signal,
+    onProgress,
+  } = {}) {
     const actions = globalThis.GPKPActions;
     if (!actions?.findGridScrollContainer || !actions?.collectVisibleGridPhotos) {
       throw new Error('DOM-Raster-Helfer nicht verfügbar.');
@@ -539,22 +726,67 @@
     const scrollContainer = actions.findGridScrollContainer();
     const initialScrollTop = scrollContainer ? scrollContainer.scrollTop || 0 : 0;
     const seen = new Map();
+    const pendingQueue = [];
+    const hashedItems = [];
+    const errorCounts = new Map();
+    const sampleErrors = [];
+    let failedCount = 0;
     let orderCounter = 0;
+    let collectingDone = false;
+    let waiters = [];
+
+    const wakeWorkers = () => {
+      if (waiters.length === 0) return;
+      const list = waiters;
+      waiters = [];
+      for (const fn of list) fn();
+    };
+
+    const waitForQueueItem = () =>
+      new Promise((resolve) => {
+        if (queueCursor < pendingQueue.length || collectingDone || signal?.aborted) {
+          resolve();
+          return;
+        }
+        waiters.push(resolve);
+      });
+
+    if (signal) {
+      signal.addEventListener('abort', wakeWorkers, { once: true });
+    }
+
+    const computeScrollPct = () => {
+      if (!scrollContainer) return null;
+      const maxTop = Math.max(0, (scrollContainer.scrollHeight || 0) - (scrollContainer.clientHeight || 0));
+      if (maxTop <= 0) return 100;
+      return Math.min(100, Math.round(((scrollContainer.scrollTop || 0) / maxTop) * 100));
+    };
+
+    const emitScanningProgress = () => {
+      onProgress?.({
+        phase: 'scanning',
+        discovered: seen.size,
+        hashed: hashedItems.length,
+        failed: failedCount,
+        total: Number.isFinite(maxPhotos) ? maxPhotos : null,
+        scrollPct: mode === 'autoscroll' ? computeScrollPct() : null,
+      });
+    };
 
     const harvest = () => {
       const visible = actions.collectVisibleGridPhotos(scrollContainer);
       let added = 0;
       for (const entry of visible) {
         if (!entry.photoId || !entry.thumbUrl) continue;
+        if (String(entry.thumbUrl).toLowerCase().startsWith('data:')) continue;
         if (seen.has(entry.photoId)) {
-          // Bessere Metadaten nachpflegen, falls vorher leer
           const existing = seen.get(entry.photoId);
           if (!existing.ariaLabel && entry.ariaLabel) existing.ariaLabel = entry.ariaLabel;
           if (!existing.sectionDate && entry.sectionDate) existing.sectionDate = entry.sectionDate;
           continue;
         }
         const ts = parseGooglePhotosTimestamp(entry.ariaLabel, entry.sectionDate);
-        seen.set(entry.photoId, {
+        const item = {
           photoId: entry.photoId,
           href: entry.href,
           thumbUrl: entry.thumbUrl,
@@ -565,99 +797,137 @@
           timestampMs: ts.timestampMs,
           displayDate: ts.display,
           dateSource: ts.source,
-        });
+        };
+        seen.set(entry.photoId, item);
+        pendingQueue.push(item);
         added++;
         if (mode === 'autoscroll' && seen.size >= maxPhotos) break;
       }
+      if (added > 0) wakeWorkers();
       return added;
     };
 
-    harvest();
-    onProgress?.({ phase: 'collecting', done: seen.size, total: mode === 'autoscroll' ? maxPhotos : seen.size });
-
-    if (mode === 'autoscroll' && scrollContainer) {
-      let stagnantSteps = 0;
-      const stepPx = Math.max(300, Math.round((scrollContainer.clientHeight || window.innerHeight || 800) * 0.75));
-
-      while (!signal?.aborted && seen.size < maxPhotos && stagnantSteps < 3) {
-        const beforeTop = scrollContainer.scrollTop || 0;
-        const maxTop = Math.max(0, (scrollContainer.scrollHeight || 0) - (scrollContainer.clientHeight || 0));
-        if (beforeTop >= maxTop - 10) {
-          stagnantSteps++;
+    let queueCursor = 0;
+    const workerCount = 6;
+    const runWorker = async () => {
+      while (!signal?.aborted) {
+        if (queueCursor >= pendingQueue.length) {
+          if (collectingDone) return;
+          await waitForQueueItem();
+          continue;
         }
+        const entry = pendingQueue[queueCursor++];
+        if (!entry) continue;
+        const fp = await requestImageHash(entry.thumbUrl);
+        if (fp?.ok) {
+          const compactFp = { ...fp, rgb16: toUint8Rgb(fp.rgb16) };
+          hashedItems.push({ ...entry, fingerprint: compactFp });
+        } else {
+          failedCount++;
+          const errMsg = fp?.error || 'Hash fehlgeschlagen';
+          errorCounts.set(errMsg, (errorCounts.get(errMsg) || 0) + 1);
+          if (sampleErrors.length < 3) {
+            sampleErrors.push({ host: getHostLabel(entry.thumbUrl), error: errMsg });
+          }
+        }
+        if (collectingDone) {
+          onProgress?.({
+            phase: 'hashing',
+            done: hashedItems.length + failedCount,
+            total: seen.size,
+            failed: failedCount,
+          });
+        } else {
+          emitScanningProgress();
+        }
+      }
+    };
 
-        scrollContainer.scrollTop = Math.min(maxTop, beforeTop + stepPx);
+    const workersPromise = Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    try {
+      if (mode === 'autoscroll' && startFromTop && scrollContainer) {
+        scrollContainer.scrollTop = 0;
         if (typeof scrollContainer.dispatchEvent === 'function') {
           scrollContainer.dispatchEvent(new Event('scroll'));
         }
-        await delay(320, signal);
-        if (signal?.aborted) break;
+        await delay(250, signal);
+      }
 
-        const added = harvest();
-        if (added === 0) {
-          stagnantSteps++;
-        } else {
-          stagnantSteps = 0;
+      if (!signal?.aborted) {
+        harvest();
+        emitScanningProgress();
+      }
+
+      if (mode === 'autoscroll' && scrollContainer) {
+        let stagnantSteps = 0;
+        const stepPx = Math.max(
+          400,
+          Math.round((scrollContainer.clientHeight || window.innerHeight || 800) * 0.85)
+        );
+
+        while (!signal?.aborted && seen.size < maxPhotos) {
+          // Backpressure, damit der Speicher bei sehr großen Galerien begrenzt bleibt
+          while (!signal?.aborted && pendingQueue.length - queueCursor > 120) {
+            await delay(120, signal);
+          }
+          if (signal?.aborted) break;
+
+          const beforeTop = scrollContainer.scrollTop || 0;
+          const maxTop = Math.max(0, (scrollContainer.scrollHeight || 0) - (scrollContainer.clientHeight || 0));
+          const atBottom = beforeTop >= maxTop - 15;
+
+          scrollContainer.scrollTop = Math.min(maxTop, beforeTop + stepPx);
+          if (typeof scrollContainer.dispatchEvent === 'function') {
+            scrollContainer.dispatchEvent(new Event('scroll'));
+          }
+
+          await delay(stagnantSteps > 0 ? 500 : 240, signal);
+          if (signal?.aborted) break;
+
+          const added = harvest();
+          if (added === 0) {
+            stagnantSteps++;
+            const limit = atBottom ? 5 : 8;
+            if (stagnantSteps >= limit) break;
+          } else {
+            stagnantSteps = 0;
+          }
+          emitScanningProgress();
         }
-        onProgress?.({ phase: 'collecting', done: seen.size, total: maxPhotos });
       }
+    } finally {
+      collectingDone = true;
+      wakeWorkers();
 
-      // Ursprüngliche Scroll-Position wiederherstellen
-      scrollContainer.scrollTop = initialScrollTop;
-      if (typeof scrollContainer.dispatchEvent === 'function') {
-        scrollContainer.dispatchEvent(new Event('scroll'));
-      }
-    }
-
-    return Array.from(seen.values());
-  }
-
-  /**
-   * Führt einen vollständigen lokalen Scan durch (Sammeln + paralleles Hashing mit 6 Workern).
-   */
-  async function scanPhotos({ mode = 'visible', maxPhotos = 250, signal, onProgress } = {}) {
-    const entries = await collectGridEntries({ mode, maxPhotos, signal, onProgress });
-    if (signal?.aborted) {
-      return { aborted: true, items: [], hashedCount: 0, failedCount: 0 };
-    }
-
-    const total = entries.length;
-    const hashedItems = [];
-    let completed = 0;
-    let failedCount = 0;
-    let cursor = 0;
-    const concurrency = Math.min(6, Math.max(1, total));
-
-    onProgress?.({ phase: 'hashing', done: 0, total });
-
-    async function worker() {
-      while (!signal?.aborted) {
-        const idx = cursor++;
-        if (idx >= total) return;
-        const entry = entries[idx];
-        const fp = await requestImageHash(entry.thumbUrl);
-        completed++;
-        if (fp?.ok) {
-          hashedItems.push({ ...entry, fingerprint: fp });
-        } else {
-          failedCount++;
+      if (mode === 'autoscroll' && scrollContainer) {
+        scrollContainer.scrollTop = initialScrollTop;
+        if (typeof scrollContainer.dispatchEvent === 'function') {
+          scrollContainer.dispatchEvent(new Event('scroll'));
         }
-        onProgress?.({ phase: 'hashing', done: completed, total });
       }
     }
 
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    await workersPromise;
 
-    if (signal?.aborted) {
-      return { aborted: true, items: hashedItems, hashedCount: hashedItems.length, failedCount };
+    if (signal) {
+      signal.removeEventListener('abort', wakeWorkers);
     }
 
-    onProgress?.({ phase: 'clustering', done: total, total });
+    const aborted = Boolean(signal?.aborted);
+    if (!aborted) {
+      onProgress?.({ phase: 'clustering', done: hashedItems.length, total: hashedItems.length });
+    }
+
     return {
-      aborted: false,
+      aborted,
+      partial: Boolean(aborted && hashedItems.length > 0),
       items: hashedItems,
+      discoveredCount: seen.size,
       hashedCount: hashedItems.length,
       failedCount,
+      topError: pickTopError(errorCounts),
+      sampleErrors,
     };
   }
 
@@ -669,6 +939,7 @@
     computeHistogramSimilarity,
     classifyPair,
     clusterDuplicates,
+    clusterDuplicatesAsync,
     scanPhotos,
   };
 })();

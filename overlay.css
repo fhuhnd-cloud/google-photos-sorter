@@ -517,6 +517,11 @@
 /* ---------------------------------------------------------------------------
  * Duplikat- & Ähnlichkeits-Filter Modal (<dialog id="gpkp-dup-dialog">)
  * ------------------------------------------------------------------------ */
+#gpkp-dup-dialog [hidden],
+#gpkp-hud-dialog [hidden] {
+  display: none !important;
+}
+
 #gpkp-dup-dialog.gpkp-dup-dialog {
   width: min(95vw, 960px);
   max-height: min(90vh, 820px);

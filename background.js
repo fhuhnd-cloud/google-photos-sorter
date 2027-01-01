@@ -10,9 +10,25 @@ function isAllowedGoogleImageUrl(rawUrl) {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
-    return host === 'googleusercontent.com' || host.endsWith('.googleusercontent.com');
+    return (
+      host === 'googleusercontent.com' ||
+      host.endsWith('.googleusercontent.com') ||
+      host === 'usercontent.google.com' ||
+      host.endsWith('.usercontent.google.com') ||
+      host === 'ggpht.com' ||
+      host.endsWith('.ggpht.com') ||
+      host === 'photos.google.com'
+    );
   } catch (_) {
     return false;
+  }
+}
+
+function getSafeHost(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname || 'unbekannt';
+  } catch (_) {
+    return 'ungültige URL';
   }
 }
 
@@ -131,29 +147,45 @@ function computeRgbAndHistogram(bitmap) {
 
 async function fetchImageBlob(rawUrl) {
   const normalizedUrl = normalizeThumbnailUrl(rawUrl);
-  let response;
-
+  const attempts = [];
   if (normalizedUrl !== rawUrl && isAllowedGoogleImageUrl(normalizedUrl)) {
+    attempts.push({ url: normalizedUrl, credentials: 'include' });
+  }
+  attempts.push({ url: rawUrl, credentials: 'include' });
+  attempts.push({ url: rawUrl, credentials: 'omit' });
+
+  let lastError = '';
+  for (const attempt of attempts) {
     try {
-      response = await fetch(normalizedUrl, { credentials: 'include' });
-      if (response.ok) {
-        return await response.blob();
+      const response = await fetch(attempt.url, {
+        credentials: attempt.credentials,
+        referrerPolicy: 'no-referrer',
+      });
+      if (!response.ok) {
+        lastError = `HTTP ${response.status}`;
+        continue;
       }
-    } catch (_) {
-      // Fallback auf die unveränderte Original-URL
+      const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        lastError = 'Login-Redirect (HTML statt Bild)';
+        continue;
+      }
+      const blob = await response.blob();
+      if (blob && (blob.size === undefined || blob.size > 0)) {
+        return blob;
+      }
+      lastError = 'Leere Bildantwort';
+    } catch (err) {
+      lastError = err?.message || 'Netzwerkfehler';
     }
   }
 
-  response = await fetch(rawUrl, { credentials: 'include' });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-  return await response.blob();
+  throw new Error(lastError || 'Bild-Download fehlgeschlagen');
 }
 
 async function hashImageUrl(rawUrl) {
   if (!isAllowedGoogleImageUrl(rawUrl)) {
-    return { ok: false, error: 'Nicht unterstützte Bild-Domain' };
+    return { ok: false, error: `Nicht unterstützte Bild-Domain (${getSafeHost(rawUrl)})` };
   }
 
   let bitmap = null;

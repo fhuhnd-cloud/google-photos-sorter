@@ -52,10 +52,12 @@ Eine schlanke **Chrome-Erweiterung (Manifest V3)** für ultraschnelles Aussortie
 Komplett lokal im Browser (per Service Worker `background.js` mit `OffscreenCanvas` — keine externen Server, keine Google Photos API):
 
 1. Öffne die **Rasteransicht** auf `photos.google.com` und drücke `g` (oder klicke im Popup auf **„Duplikate & Ähnliche filtern“**).
-2. Wähle den Scan-Bereich (**Aktuelle Ansicht** oder **Auto-Scroll** für 100 / 250 / 500 / 1000 Fotos) und starte den Scan.
+2. Wähle den Scan-Bereich (**Gesamte Galerie (Auto-Scroll)** als Standard, **Aktuelle Ansicht** oder ein Limit wie **500 / 2000 / 5000 Fotos**) und starte den Scan. Während des Scrollens werden die Thumbnails direkt parallel gehasht; mit **„Stoppen & auswerten“** kannst du jederzeit abbrechen und alle bis dahin geladenen Fotos sofort gruppieren lassen.
 3. Ergebnisse erscheinen in **zwei getrennten Tabs**:
    - **Exakt identisch:** Die Erweiterung vergleicht Aufnahmezeitpunkte (DE & EN), markiert automatisch das Foto mit dem **früheren Zeitstempel** als *Behalten* und die späteren Kopien als *Späteres Duplikat*. Über **„Alle späteren Duplikate löschen“** (mit Sicherheits-Rückfrage) oder pro Foto kannst du sie in den Papierkorb verschieben — oder mit *Stattdessen behalten* das Original tauschen.
    - **Sehr ähnlich:** Zeigt Serienaufnahmen und fast gleiche Ausschnitte getrennt mit Ähnlichkeits-Prozentwert und einstellbarer Empfindlichkeit (*Streng* / *Standard* / *Locker*). Du entscheidest selbst per *Löschen* oder *Nur dieses behalten*.
+
+> **Hinweis zu Bild-Berechtigungen (v1.4.0):** Google Fotos liefert Thumbnails u. a. über `googleusercontent.com`, `usercontent.google.com` (`photos.fife.usercontent.google.com`) und `ggpht.com`. Deshalb sind genau diese drei HTTPS-Domains in `manifest.json` hinterlegt (kein `<all_urls>`). Nach dem Update einmal unter `chrome://extensions` **neu laden** und `photos.google.com` mit `F5` aktualisieren.
 
 ---
 
@@ -63,7 +65,7 @@ Komplett lokal im Browser (per Service Worker `background.js` mit `OffscreenCanv
 
 - **Erweiterung aktiv:** Pausiert oder aktiviert alle Shortcuts mit einem Klick.
 - **Duplikate & Ähnliche filtern:** Öffnet das 2-Kategorien-Scanner-Overlay im aktuellen Tab.
-- **Lösch-Bestätigung automatisch klicken:** Standardmäßig **aktiv** – überspringt Rückfragen bei `Entf` / `⌫` sowie bei `r` („Dieses behalten, Rest löschen“). Auf Wunsch im Popup abschaltbar.
+- **Lösch-Bestätigung automatisch klicken:** Standardmäßig **aktiv** – überspringt Rückfragen bei `Entf` / `⌫` sowie bei `r` („Dieses Foto behalten, den Rest löschen“). Auf Wunsch im Popup abschaltbar.
 - **Status-Badge unten rechts anzeigen:** Blendet das kleine `Keyboard Pro: AN`-Badge auf Wunsch aus.
 - **Debug-Modus (DevTools-Konsole):** Protokolliert Aktionen und automatisch gefundene `aria-label`s, sobald eine Aktion fehlschlägt.
 
@@ -98,7 +100,7 @@ archiveBtn: {
 
 ```text
 .
-├── manifest.json       # Manifest V3 Konfiguration (photos.google.com + googleusercontent.com)
+├── manifest.json       # Manifest V3 Konfiguration (photos.google.com + Google-Bild-CDNs)
 ├── background.js       # Zustandsloser Service Worker für lokales Bild-Hashing
 ├── domActions.js       # Zweisprachige SELECTORS, Stapel-/Zoom- & Raster-DOM-Runner
 ├── duplicateScanner.js # Zeitstempel-Parser (DE/EN) & 2-Kategorien-Clustering

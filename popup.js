@@ -7,7 +7,7 @@
 
   const DEFAULT_SETTINGS = {
     enabled: true,
-    autoConfirmDelete: false,
+    autoConfirmDelete: true,
     topPickMode: 'setTopPick',
     showBadge: true,
     debugMode: false,

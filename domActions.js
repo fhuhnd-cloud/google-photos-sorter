@@ -87,14 +87,46 @@
       labels: [
         'In Papierkorb verschieben',
         'In den Papierkorb verschieben',
+        'In Papierkorb',
+        'Papierkorb',
         'Löschen',
+        'Entfernen',
         'Verschieben',
+        'Verstanden',
+        'OK',
+        'Bestätigen',
         'Move to trash',
         'Move to bin',
+        'Trash',
+        'Bin',
         'Delete',
+        'Remove',
+        'Got it',
+        'Confirm',
       ],
-      contains: ['papierkorb verschieben', 'move to trash', 'move to bin', 'in papierkorb'],
-      exclude: ['abbrechen', 'cancel', 'nicht verschieben', 'keep', 'behalten'],
+      contains: [
+        'papierkorb verschieben',
+        'in den papierkorb',
+        'in papierkorb',
+        'move to trash',
+        'move to bin',
+        'löschen',
+        'delete',
+      ],
+      exclude: [
+        'abbrechen',
+        'cancel',
+        'nicht verschieben',
+        'keep',
+        'behalten',
+        'weitere informationen',
+        'mehr erfahren',
+        'learn more',
+        'hilfe',
+        'help',
+        'schließen',
+        'close',
+      ],
       roles: 'button, [role="button"]',
       matchText: true,
       excludeNav: true,
@@ -742,12 +774,38 @@
   }
 
   /**
-   * Liefert alle aktuell offenen, sichtbaren Google-Fotos-Dialoge (ohne unsere eigenen Dialoge).
+   * Prüft, ob ein Dialog-Element tatsächlich offen/aktiv ist (unterstützt auch 0×0-Wrapper von Google Wiz/MDC,
+   * sofern sichtbare interaktive Elemente darin liegen).
+   */
+  function isDialogElementOpen(el) {
+    if (!el || el.nodeType !== 1 || !el.isConnected) return false;
+    if (isExtensionElement(el)) return false;
+    if (el.hidden || el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+      return false;
+    }
+
+    const rect = el.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return true;
+    }
+
+    // Google Wiz/MDC legt position:fixed-Dialogflächen teils in 0×0-[role="dialog"]-Wrappern ab
+    const interactive = el.querySelectorAll('button, [role="button"], input, [role="option"], [role="listitem"], li');
+    return Array.from(interactive).some((child) => isElementUsable(child, { ignoreViewport: true }));
+  }
+
+  /**
+   * Liefert alle aktuell offenen, sichtbaren Google-Fotos-Dialoge (ohne unsere eigenen Dialoge),
+   * dedupliziert auf die jeweils äußersten Container.
    */
   function getOpenGoogleDialogs() {
-    return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).filter(
-      (el) => !isExtensionElement(el) && isElementUsable(el, { ignoreViewport: true })
-    );
+    const raw = Array.from(
+      document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')
+    ).filter(isDialogElementOpen);
+    return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
   }
 
   /**
@@ -755,6 +813,135 @@
    */
   function hasOpenGoogleDialog() {
     return getOpenGoogleDialogs().length > 0;
+  }
+
+  const CANCEL_TERMS = ['abbrechen', 'cancel'];
+  const DIALOG_EXCLUDED_ACTION_TERMS = [
+    'abbrechen',
+    'cancel',
+    'nicht verschieben',
+    'keep',
+    'behalten',
+    'weitere informationen',
+    'mehr erfahren',
+    'learn more',
+    'hilfe',
+    'help',
+    'schließen',
+    'close',
+  ];
+  const DELETE_DIALOG_CONTEXT_TERMS = [
+    'papierkorb',
+    'löschen',
+    'trash',
+    'bin',
+    'delete',
+    'in papierkorb verschieben',
+    'move to trash',
+    'move to bin',
+  ];
+
+  function matchesAnyTerm(el, terms) {
+    const labels = getElementLabels(el, true).map(normalize);
+    return labels.some((lbl) => terms.some((term) => lbl === term || lbl.includes(term)));
+  }
+
+  /**
+   * Findet den primären Bestätigungsbutton in einem Lösch-Dialog über 3 Stufen:
+   * 1) `SELECTORS.confirmDeleteBtn`
+   * 2) Semantische Material-Dialog-Accept-Attribute (`data-mdc-dialog-action="ok"|"accept"`)
+   * 3) Fallback: Dialog hat „Abbrechen“/„Cancel“ und genau einen anderen Aktionsbutton
+   */
+  function findDeleteConfirmButton(dialog) {
+    if (!dialog) return null;
+
+    const direct = findBestElement(SELECTORS.confirmDeleteBtn, { root: dialog });
+    if (direct) return direct;
+
+    const mdcButtons = Array.from(
+      dialog.querySelectorAll(
+        'button[data-mdc-dialog-action="ok"], button[data-mdc-dialog-action="accept"], [role="button"][data-mdc-dialog-action="ok"], [role="button"][data-mdc-dialog-action="accept"]'
+      )
+    ).filter((btn) => isElementUsable(btn, { ignoreViewport: true }) && !matchesAnyTerm(btn, DIALOG_EXCLUDED_ACTION_TERMS));
+    if (mdcButtons.length > 0) return mdcButtons[0];
+
+    const buttons = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter((btn) =>
+      isElementUsable(btn, { ignoreViewport: true })
+    );
+    const hasCancel = buttons.some((btn) => matchesAnyTerm(btn, CANCEL_TERMS));
+    if (!hasCancel) return null;
+
+    const candidates = buttons.filter((btn) => !matchesAnyTerm(btn, DIALOG_EXCLUDED_ACTION_TERMS));
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+    return null;
+  }
+
+  /**
+   * Prüft konservativ, ob ein bereits geöffneter Dialog ein Lösch-Bestätigungsdialog ist.
+   */
+  function looksLikeDeleteDialog(dialog) {
+    if (!dialog) return false;
+    if (findBestElement(SELECTORS.confirmDeleteBtn, { root: dialog })) return true;
+
+    const listItems = dialog.querySelectorAll('[role="option"], [role="listitem"], [role="menuitem"], li, [data-album-id]');
+    if (listItems.length >= 2) return false;
+
+    const buttons = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter((btn) =>
+      isElementUsable(btn, { ignoreViewport: true })
+    );
+    const hasCancel = buttons.some((btn) => matchesAnyTerm(btn, CANCEL_TERMS));
+    const dialogText = normalize(
+      [dialog.getAttribute('aria-label'), dialog.textContent].filter(Boolean).join(' ')
+    );
+    return hasCancel && DELETE_DIALOG_CONTEXT_TERMS.some((term) => dialogText.includes(term));
+  }
+
+  /**
+   * Bestätigt einen Dialog zuverlässig: wartet 1 Frame auf Google-Wiz/MDC-Listener,
+   * klickt den Button bei Bedarf mehrfach (bis Dialog geschlossen ist) und versucht
+   * beim letzten Versuch zusätzlich `Enter`.
+   */
+  async function clickDialogConfirmReliably(findBtnInDialog, dialog, { maxAttempts = 4 } = {}) {
+    if (!dialog) return false;
+
+    // 1 Frame warten, damit MDC-/Wiz-Dialog-Listener sicher gebunden sind
+    await new Promise((r) => requestAnimationFrame(r));
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (!isDialogElementOpen(dialog)) {
+        return true;
+      }
+
+      const btn = findBtnInDialog(dialog);
+      if (!btn) {
+        return !isDialogElementOpen(dialog);
+      }
+
+      btn.focus?.();
+      simulateClick(btn);
+
+      const closed = await waitForCondition(() => !isDialogElementOpen(dialog), {
+        timeoutMs: 220,
+      });
+      if (closed) {
+        return true;
+      }
+
+      if (attempt === maxAttempts && isDialogElementOpen(dialog)) {
+        const retryBtn = findBtnInDialog(dialog) || btn;
+        dispatchSyntheticKey('Enter', 'Enter', 13, retryBtn);
+        const closedAfterEnter = await waitForCondition(() => !isDialogElementOpen(dialog), {
+          timeoutMs: 220,
+        });
+        if (closedAfterEnter) {
+          return true;
+        }
+      }
+    }
+
+    return !isDialogElementOpen(dialog);
   }
 
   /**
@@ -858,9 +1045,12 @@
 
   /**
    * Verschiebt das aktuelle Foto in den Papierkorb (X / Entf / Backspace).
-   * Optional mit automatischer Bestätigung des Bestätigungsdialogs.
+   * Überspringt den Bestätigungsdialog standardmäßig automatisch.
    */
-  async function deletePhoto({ autoConfirm = false } = {}) {
+  async function deletePhoto({ autoConfirm = true } = {}) {
+    const beforeDialogs = new Set(getOpenGoogleDialogs());
+    const existingUndo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
+
     let triggered = false;
     const directBtn = findBestElement(SELECTORS.deleteBtn);
     if (directBtn) {
@@ -887,15 +1077,17 @@
       };
     }
 
-    const existingUndo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
-
     const outcome = await waitForCondition(
       () => {
         const dialogs = getOpenGoogleDialogs();
-        for (let i = dialogs.length - 1; i >= 0; i--) {
-          const confirmBtn = findBestElement(SELECTORS.confirmDeleteBtn, { root: dialogs[i] });
+        const ordered = [
+          ...dialogs.filter((d) => !beforeDialogs.has(d)).reverse(),
+          ...dialogs.filter((d) => beforeDialogs.has(d)).reverse(),
+        ];
+        for (const dialog of ordered) {
+          const confirmBtn = findDeleteConfirmButton(dialog);
           if (confirmBtn) {
-            return { type: 'dialog', btn: confirmBtn };
+            return { type: 'dialog', dialog, btn: confirmBtn };
           }
         }
         const undo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
@@ -904,7 +1096,7 @@
         }
         return null;
       },
-      { timeoutMs: 2500 }
+      { timeoutMs: 3500 }
     );
 
     if (!outcome) {
@@ -916,7 +1108,15 @@
     }
 
     if (outcome.type === 'dialog') {
-      simulateClick(outcome.btn);
+      const closed = await clickDialogConfirmReliably(findDeleteConfirmButton, outcome.dialog);
+      if (!closed) {
+        return {
+          ok: false,
+          message: '⚠️ Lösch-Dialog konnte nicht automatisch bestätigt werden',
+          tone: 'warning',
+          detail: 'dialog-still-open',
+        };
+      }
     }
 
     return {
@@ -924,6 +1124,41 @@
       message: '🗑 In Papierkorb verschoben',
       tone: 'success',
       detail: outcome.type,
+    };
+  }
+
+  /**
+   * Bestätigt einen bereits geöffneten Lösch-Dialog (z. B. bei erneutem Drücken von X / Entf / Backspace).
+   */
+  async function confirmOpenDeleteDialog() {
+    const dialogs = getOpenGoogleDialogs();
+    for (let i = dialogs.length - 1; i >= 0; i--) {
+      const dialog = dialogs[i];
+      if (!looksLikeDeleteDialog(dialog)) continue;
+      const confirmBtn = findDeleteConfirmButton(dialog);
+      if (!confirmBtn) continue;
+
+      const closed = await clickDialogConfirmReliably(findDeleteConfirmButton, dialog);
+      if (closed) {
+        return {
+          ok: true,
+          message: '🗑 In Papierkorb verschoben',
+          tone: 'success',
+          detail: 'confirmed-open-dialog',
+        };
+      }
+      return {
+        ok: false,
+        message: '⚠️ Lösch-Dialog konnte nicht automatisch bestätigt werden',
+        tone: 'warning',
+        detail: 'dialog-still-open',
+      };
+    }
+
+    return {
+      ok: false,
+      message: '⚠️ Kein offener Lösch-Dialog gefunden',
+      tone: 'warning',
     };
   }
 
@@ -995,20 +1230,324 @@
     };
   }
 
-  /**
-   * Findet die auswählbaren Album-Zeilen innerhalb des Album-Dialogs.
-   */
-  function getAlbumRows(dialog) {
-    const raw = Array.from(
-      dialog.querySelectorAll('[role="option"], [role="listitem"], [role="menuitem"], li, [data-album-id]')
-    ).filter((el) => {
-      if (isExtensionElement(el)) return false;
-      const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      return text.length > 0;
-    });
+  const ALBUM_CHROME_TERMS = [
+    'abbrechen',
+    'cancel',
+    'schließen',
+    'close',
+    'fertig',
+    'done',
+    'zurück',
+    'back',
+  ];
 
-    // Keine verschachtelten Container doppelt zählen, wenn Kindknoten ebenfalls Matches sind
+  const ALBUM_HINT_TERMS = ['album', 'hinzufügen', 'add to'];
+
+  /** Merkt sich Highlight-Element, Observer und gebundene Inputs pro geöffnetem Album-Container. */
+  const albumNavState = new WeakMap();
+
+  /**
+   * Prüft, ob ein Dialog ein Album-Auswahldialog ist (entweder explizit von `openAddToAlbum` markiert
+   * oder heuristisch erkannt, z. B. wenn der Nutzer den Dialog manuell geöffnet hat).
+   */
+  function isAlbumDialog(dialog) {
+    if (!dialog) return false;
+    if (dialog.getAttribute('data-gpkp-album-dialog') === 'true') return true;
+    if (looksLikeDeleteDialog(dialog)) return false;
+
+    const headingText = Array.from(dialog.querySelectorAll('h1, h2, h3, [role="heading"]'))
+      .map((h) => h.textContent || '')
+      .join(' ');
+    const headerSample = normalize(
+      [dialog.getAttribute('aria-label'), headingText, (dialog.textContent || '').slice(0, 140)]
+        .filter(Boolean)
+        .join(' ')
+    );
+    if (ALBUM_HINT_TERMS.some((term) => headerSample.includes(term))) {
+      return true;
+    }
+
+    const explicitRows = dialog.querySelectorAll(
+      '[role="option"], [role="listitem"], [role="menuitem"], li, [data-album-id]'
+    );
+    return explicitRows.length >= 2;
+  }
+
+  /**
+   * Liefert den aktuell aktiven Album-Container (offener Album-Dialog hat Vorrang vor Dropdown-Menü).
+   */
+  function getActiveAlbumContainer() {
+    const dialogs = getOpenGoogleDialogs();
+    for (let i = dialogs.length - 1; i >= 0; i--) {
+      if (isAlbumDialog(dialogs[i])) {
+        return { type: 'dialog', container: dialogs[i] };
+      }
+    }
+
+    const menus = getOpenMenus();
+    for (let i = menus.length - 1; i >= 0; i--) {
+      const menu = menus[i];
+      const menuItems = Array.from(
+        menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], li')
+      ).filter((el) => !isExtensionElement(el) && isElementUsable(el, { ignoreViewport: true }));
+      if (menuItems.length >= 1) {
+        return { type: 'menu', container: menu };
+      }
+    }
+
+    return null;
+  }
+
+  function isDialogChromeButton(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.matches('[role="option"], [role="listitem"], [role="menuitem"], [data-album-id]')) {
+      return false;
+    }
+    if (!el.matches('button, [role="button"]')) return false;
+    const label = normalize(getPrimaryLabel(el));
+    if (!label) return false;
+    return ALBUM_CHROME_TERMS.some((term) => label === term || label.startsWith(term + ' '));
+  }
+
+  /**
+   * Ermittelt die aktuell navigierbaren Album-/Menü-Einträge immer frisch aus dem DOM
+   * (kein veraltetes Caching, robust gegenüber Lazy-Loading und nativen Suchfiltern).
+   */
+  function getAlbumItems(container, type = 'dialog', { includeFilteredOut = false } = {}) {
+    if (!container || !container.isConnected) return [];
+
+    const filterCandidate = (el) => {
+      if (isExtensionElement(el)) return false;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+      if (type === 'dialog' && isDialogChromeButton(el)) return false;
+
+      const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text) return false;
+
+      const filteredOut = el.classList.contains('gpkp-album-filtered-out');
+      if (filteredOut) {
+        return includeFilteredOut;
+      }
+      return isElementUsable(el, { ignoreViewport: true });
+    };
+
+    let raw = [];
+    if (type === 'menu') {
+      raw = Array.from(
+        container.querySelectorAll(
+          '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], li, button, [role="button"]'
+        )
+      ).filter(filterCandidate);
+    } else {
+      raw = Array.from(
+        container.querySelectorAll('[role="option"], [role="listitem"], [role="menuitem"], li, [data-album-id]')
+      ).filter(filterCandidate);
+
+      // Tier-2-Fallback, falls Google Fotos Album-Einträge ohne List-Role rendert
+      if (raw.length === 0) {
+        raw = Array.from(
+          container.querySelectorAll('button, [role="button"], [tabindex="0"], a[href]')
+        ).filter(filterCandidate);
+      }
+    }
+
+    // Keine verschachtelten Container doppelt zählen, wenn Kindknoten ebenfalls Treffer sind
     return raw.filter((el) => !raw.some((other) => other !== el && el.contains(other)));
+  }
+
+  function clearAlbumHighlightClasses(container) {
+    if (!container) return;
+    for (const el of container.querySelectorAll('.gpkp-album-match-active')) {
+      el.classList.remove('gpkp-album-match-active');
+    }
+  }
+
+  function applyAlbumFilter(container, query) {
+    const q = normalize(query);
+    const allRows = getAlbumItems(container, 'dialog', { includeFilteredOut: true });
+    for (const row of allRows) {
+      const matched = !q || normalize(row.textContent || '').includes(q);
+      if (matched) {
+        row.classList.remove('gpkp-album-filtered-out');
+      } else {
+        row.classList.add('gpkp-album-filtered-out');
+      }
+    }
+  }
+
+  function cleanupAlbumState(container) {
+    if (!container) return;
+    const state = albumNavState.get(container);
+    if (state?.observer) {
+      state.observer.disconnect();
+      state.observer = null;
+    }
+    if (state?.rafId) {
+      cancelAnimationFrame(state.rafId);
+      state.rafId = 0;
+    }
+    clearAlbumHighlightClasses(container);
+    for (const el of container.querySelectorAll('.gpkp-album-filtered-out')) {
+      el.classList.remove('gpkp-album-filtered-out');
+    }
+    if (state) {
+      state.activeEl = null;
+    }
+  }
+
+  function syncAlbumHighlight(container, type = 'dialog', { resetToFirst = false } = {}) {
+    const state = getOrCreateAlbumState(container, type);
+    clearAlbumHighlightClasses(container);
+
+    const items = getAlbumItems(container, type);
+    if (items.length === 0) {
+      state.activeEl = null;
+      return null;
+    }
+
+    let nextEl = null;
+    if (!resetToFirst && state.activeEl && items.includes(state.activeEl)) {
+      nextEl = state.activeEl;
+    } else {
+      nextEl = items[0];
+    }
+
+    state.activeEl = nextEl;
+    nextEl.classList.add('gpkp-album-match-active');
+    nextEl.scrollIntoView?.({ block: 'nearest' });
+    return nextEl;
+  }
+
+  function moveAlbumSelection(container, type = 'dialog', move = 1) {
+    const state = getOrCreateAlbumState(container, type);
+    const items = getAlbumItems(container, type);
+    if (items.length === 0) {
+      state.activeEl = null;
+      return null;
+    }
+
+    let nextIdx = 0;
+    if (move === 'first') {
+      nextIdx = 0;
+    } else if (move === 'last') {
+      nextIdx = items.length - 1;
+    } else {
+      const step = move < 0 ? -1 : 1;
+      const currentIdx = state.activeEl ? items.indexOf(state.activeEl) : -1;
+      if (currentIdx === -1) {
+        nextIdx = step > 0 ? 0 : items.length - 1;
+      } else {
+        nextIdx = (currentIdx + step + items.length) % items.length;
+      }
+    }
+
+    clearAlbumHighlightClasses(container);
+    const target = items[nextIdx];
+    state.activeEl = target;
+    target.classList.add('gpkp-album-match-active');
+    target.scrollIntoView?.({ block: 'nearest' });
+    return target;
+  }
+
+  function confirmAlbumSelection(container, type = 'dialog') {
+    const state = getOrCreateAlbumState(container, type);
+    const items = getAlbumItems(container, type);
+    if (items.length === 0) {
+      return {
+        ok: false,
+        message: 'ℹ️ Kein Eintrag im Album-Menü gefunden',
+        tone: 'info',
+      };
+    }
+
+    const targetRow =
+      state.activeEl && items.includes(state.activeEl) ? state.activeEl : items[0];
+
+    const clickable = targetRow.matches(
+      'button, [role="option"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="button"], a'
+    )
+      ? targetRow
+      : targetRow.querySelector('button, [role="button"], [role="option"], [role="menuitem"], a') || targetRow;
+
+    const firstLine = (targetRow.textContent || '')
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .find(Boolean);
+    const label = (firstLine || getPrimaryLabel(clickable)).slice(0, 45);
+
+    cleanupAlbumState(container);
+    simulateClick(clickable);
+
+    return {
+      ok: true,
+      message: type === 'dialog' ? `📁 Album gewählt: „${label}“` : `📁 Ausgewählt: „${label}“`,
+      tone: 'success',
+      detail: label,
+    };
+  }
+
+  function bindNativeAlbumInput(container, input, state) {
+    if (!input || isExtensionElement(input) || state.boundInputs.has(input)) return;
+    state.boundInputs.add(input);
+    input.addEventListener('input', () => {
+      // Kurz warten bzw. im nächsten Frame die gefilterte Liste neu markieren
+      if (state.rafId) return;
+      state.rafId = requestAnimationFrame(() => {
+        state.rafId = 0;
+        if (container.isConnected) {
+          syncAlbumHighlight(container, 'dialog', { resetToFirst: true });
+        }
+      });
+    });
+  }
+
+  function getOrCreateAlbumState(container, type = 'dialog') {
+    let state = albumNavState.get(container);
+    if (state) return state;
+
+    state = {
+      type,
+      activeEl: null,
+      observer: null,
+      filterInput: null,
+      rafId: 0,
+      boundInputs: new WeakSet(),
+    };
+    albumNavState.set(container, state);
+
+    if (typeof MutationObserver === 'function') {
+      const observer = new MutationObserver(() => {
+        if (!container.isConnected) {
+          observer.disconnect();
+          state.observer = null;
+          return;
+        }
+        if (type === 'dialog' && !isDialogElementOpen(container)) {
+          cleanupAlbumState(container);
+          return;
+        }
+        if (state.rafId) return;
+        state.rafId = requestAnimationFrame(() => {
+          state.rafId = 0;
+          if (!container.isConnected) return;
+          if (state.filterInput && state.filterInput.isConnected) {
+            applyAlbumFilter(container, state.filterInput.value);
+          }
+          syncAlbumHighlight(container, type);
+        });
+      });
+
+      observer.observe(container, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden', 'aria-hidden', 'disabled', 'aria-disabled', 'style'],
+      });
+      state.observer = observer;
+    }
+
+    return state;
   }
 
   /**
@@ -1016,8 +1555,11 @@
    * falls Google Fotos selbst kein Suchfeld im Popup anbietet.
    */
   function injectAlbumQuickFilter(dialog) {
+    const state = getOrCreateAlbumState(dialog, 'dialog');
     const existing = dialog.querySelector('#gpkp-album-filter-input');
     if (existing) {
+      state.filterInput = existing;
+      syncAlbumHighlight(dialog, 'dialog', { resetToFirst: !state.activeEl });
       existing.focus();
       existing.select?.();
       return existing;
@@ -1032,7 +1574,7 @@
     input.id = 'gpkp-album-filter-input';
     input.className = 'gpkp-album-filter-input';
     input.type = 'search';
-    input.placeholder = 'Album filtern… (Enter zum Auswählen)';
+    input.placeholder = 'Album filtern… (↑↓ wählen, Enter bestätigen)';
     input.setAttribute('aria-label', 'Album filtern');
     input.autocomplete = 'off';
 
@@ -1043,74 +1585,19 @@
     wrap.appendChild(input);
     wrap.appendChild(hint);
 
-    const rows = getAlbumRows(dialog);
-    let activeIdx = 0;
-
-    const getVisibleMatches = () => {
-      const q = normalize(input.value);
-      return rows.filter((row) => {
-        const text = normalize(row.textContent || '');
-        const matched = !q || text.includes(q);
-        row.style.display = matched ? '' : 'none';
-        return matched;
-      });
-    };
-
-    const updateHighlight = (visible) => {
-      for (const row of rows) {
-        row.classList.remove('gpkp-album-match-active');
-      }
-      if (visible.length === 0) {
-        activeIdx = -1;
-        return;
-      }
-      if (activeIdx < 0 || activeIdx >= visible.length) {
-        activeIdx = 0;
-      }
-      const current = visible[activeIdx];
-      current.classList.add('gpkp-album-match-active');
-      current.scrollIntoView?.({ block: 'nearest' });
-    };
+    state.filterInput = input;
 
     input.addEventListener('input', () => {
-      activeIdx = 0;
-      updateHighlight(getVisibleMatches());
+      applyAlbumFilter(dialog, input.value);
+      syncAlbumHighlight(dialog, 'dialog', { resetToFirst: true });
     });
 
+    // Fallback, falls `domActions.js` ohne den Capture-Listener von `content.js` genutzt wird
     input.addEventListener('keydown', (event) => {
-      const visible = getVisibleMatches();
-      if (event.key === 'ArrowDown') {
+      const handled = handleAlbumMenuKey(event, { inEditableInput: true });
+      if (handled?.handled) {
         event.preventDefault();
         event.stopPropagation();
-        if (visible.length > 0) {
-          activeIdx = (activeIdx + 1) % visible.length;
-          updateHighlight(visible);
-        }
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        event.stopPropagation();
-        if (visible.length > 0) {
-          activeIdx = (activeIdx - 1 + visible.length) % visible.length;
-          updateHighlight(visible);
-        }
-      } else if (event.key === 'Enter') {
-        if (visible.length > 0 && activeIdx >= 0 && visible[activeIdx]) {
-          event.preventDefault();
-          event.stopPropagation();
-          const targetRow = visible[activeIdx];
-          const clickable =
-            targetRow.matches('button, [role="option"], [role="menuitem"], a')
-              ? targetRow
-              : targetRow.querySelector('button, [role="button"], [role="option"], a') || targetRow;
-          simulateClick(clickable);
-        }
-      } else if (event.key === 'Escape') {
-        // Filter zurücksetzen, bevor Esc den Dialog schließt
-        for (const row of rows) {
-          row.style.display = '';
-          row.classList.remove('gpkp-album-match-active');
-        }
-        input.blur();
       }
     });
 
@@ -1124,14 +1611,68 @@
       dialog.appendChild(wrap);
     }
 
-    updateHighlight(getVisibleMatches());
+    applyAlbumFilter(dialog, input.value);
+    syncAlbumHighlight(dialog, 'dialog', { resetToFirst: true });
     input.focus();
     return input;
   }
 
   /**
-   * Öffnet den Dialog „Zum Album hinzufügen“ (L / M) und fokussiert das Suchfeld
-   * (oder blendet eine schnelle Filterleiste ein, falls Google keines rendert).
+   * Verarbeitet ↑/↓/Pos1/Ende/Enter/Escape innerhalb eines geöffneten Album-Dialogs oder Dropdown-Menüs.
+   * Gibt `{ handled: true, result? }` zurück, wenn die Taste übernommen wurde, sonst `null`.
+   */
+  function handleAlbumMenuKey(event, { inEditableInput = false } = {}) {
+    const active = getActiveAlbumContainer();
+    if (!active) return null;
+
+    const { container, type } = active;
+    const state = getOrCreateAlbumState(container, type);
+
+    if (event.key === 'ArrowDown') {
+      const target = moveAlbumSelection(container, type, 1);
+      return target ? { handled: true, moved: true } : null;
+    }
+
+    if (event.key === 'ArrowUp') {
+      const target = moveAlbumSelection(container, type, -1);
+      return target ? { handled: true, moved: true } : null;
+    }
+
+    if (event.key === 'Home' && !inEditableInput) {
+      const target = moveAlbumSelection(container, type, 'first');
+      return target ? { handled: true, moved: true } : null;
+    }
+
+    if (event.key === 'End' && !inEditableInput) {
+      const target = moveAlbumSelection(container, type, 'last');
+      return target ? { handled: true, moved: true } : null;
+    }
+
+    if (event.key === 'Enter') {
+      if (event.repeat) return { handled: true };
+      const focused = document.activeElement;
+      if (!inEditableInput && focused && container.contains(focused) && isDialogChromeButton(focused)) {
+        return null; // Nativen Enter-Klick auf „Abbrechen“ / „Schließen“ / „Fertig“ zulassen
+      }
+      const items = getAlbumItems(container, type);
+      if (items.length === 0) return null;
+      const result = confirmAlbumSelection(container, type);
+      return result.ok ? { handled: true, result } : null;
+    }
+
+    if (event.key === 'Escape') {
+      cleanupAlbumState(container);
+      if (state.filterInput && document.activeElement === state.filterInput) {
+        state.filterInput.blur?.();
+      }
+      return null; // Escape schließt den Dialog nativ
+    }
+
+    return null;
+  }
+
+  /**
+   * Öffnet den Dialog „Zum Album hinzufügen“ (L / M) und richtet Pfeiltasten-Navigation + Enter-Bestätigung ein.
    */
   async function openAddToAlbum() {
     const beforeDialogs = new Set(getOpenGoogleDialogs());
@@ -1174,28 +1715,42 @@
     if (!dialog) {
       return {
         ok: true,
-        message: '📁 Album-Menü geöffnet',
+        message: '📁 Album-Menü geöffnet – ↑↓ wählen, Enter bestätigen',
         tone: 'info',
       };
     }
 
-    // Kurz per MutationObserver auf ein natives Suchfeld im Dialog warten
-    const nativeInput = await waitForCondition(
+    dialog.setAttribute('data-gpkp-album-dialog', 'true');
+    const state = getOrCreateAlbumState(dialog, 'dialog');
+
+    // Kurz per MutationObserver auf ein natives Suchfeld oder geladene Album-Zeilen warten
+    const ready = await waitForCondition(
       () => {
         const inputs = Array.from(
-          dialog.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), [role="searchbox"], [role="combobox"]')
+          dialog.querySelectorAll(
+            'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), [role="searchbox"], [role="combobox"]'
+          )
         );
-        return inputs.find((inp) => !isExtensionElement(inp) && isElementUsable(inp, { ignoreViewport: true })) || null;
+        const nativeInput = inputs.find(
+          (inp) => !isExtensionElement(inp) && isElementUsable(inp, { ignoreViewport: true })
+        );
+        if (nativeInput) return { nativeInput };
+
+        const items = getAlbumItems(dialog, 'dialog');
+        if (items.length > 0) return { items };
+        return null;
       },
-      { root: dialog, timeoutMs: 400 }
+      { root: dialog, timeoutMs: 500 }
     );
 
-    if (nativeInput) {
-      nativeInput.focus();
-      nativeInput.select?.();
+    if (ready?.nativeInput) {
+      bindNativeAlbumInput(dialog, ready.nativeInput, state);
+      ready.nativeInput.focus();
+      ready.nativeInput.select?.();
+      syncAlbumHighlight(dialog, 'dialog', { resetToFirst: true });
       return {
         ok: true,
-        message: '📁 Album-Dialog geöffnet – tippe zum Suchen',
+        message: '📁 Album-Dialog geöffnet – ↑↓ wählen, Enter bestätigen',
         tone: 'info',
         detail: 'native-search',
       };
@@ -1204,7 +1759,7 @@
     injectAlbumQuickFilter(dialog);
     return {
       ok: true,
-      message: '📁 Album-Dialog geöffnet – Schnellfilter aktiv',
+      message: '📁 Album-Dialog geöffnet – ↑↓ wählen, Enter bestätigen',
       tone: 'info',
       detail: 'injected-filter',
     };
@@ -1362,20 +1917,22 @@
       };
     }
 
-    const confirmBtn = await waitForCondition(
+    const findKeepConfirmBtn = (dialog) =>
+      findBestElement(SELECTORS.confirmKeepOnlyThisBtn, { root: dialog });
+
+    const targetDialog = await waitForCondition(
       () => {
         const dialogs = getOpenGoogleDialogs();
         for (let i = dialogs.length - 1; i >= 0; i--) {
-          const btn = findBestElement(SELECTORS.confirmKeepOnlyThisBtn, { root: dialogs[i] });
-          if (btn) return btn;
+          if (findKeepConfirmBtn(dialogs[i])) return dialogs[i];
         }
         return null;
       },
       { timeoutMs: 2500 }
     );
 
-    if (confirmBtn) {
-      simulateClick(confirmBtn);
+    if (targetDialog) {
+      await clickDialogConfirmReliably(findKeepConfirmBtn, targetDialog);
       return {
         ok: true,
         message: '👑 Nur dieses behalten (Rest gelöscht)',
@@ -1504,7 +2061,7 @@
       if (!ariaLabel && !dataTooltip && !title && !text) continue;
 
       let container = 'page';
-      if (el.closest('[role="dialog"], [role="alertdialog"]')) container = 'dialog';
+      if (el.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')) container = 'dialog';
       else if (el.closest('[role="menu"], [role="listbox"]')) container = 'menu';
       else if (el.closest('nav, [role="navigation"]')) container = 'nav';
       else if (el.closest('header, [role="toolbar"]')) container = 'toolbar';
@@ -1544,9 +2101,11 @@
     hasVisibleMainVideo,
     navigatePhoto,
     deletePhoto,
+    confirmOpenDeleteDialog,
     toggleFavorite,
     archivePhoto,
     openAddToAlbum,
+    handleAlbumMenuKey,
     openOrCycleStack,
     handleTopPick,
     triggerUndo,

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Google Photos Keyboard Pro",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Maßgeschneiderte, ultraschnelle Tastatursteuerung zum Aussortieren deiner Google Fotos Mediathek – komplett ohne Maus (DE & EN).",
   "permissions": ["storage"],
   "icons": {

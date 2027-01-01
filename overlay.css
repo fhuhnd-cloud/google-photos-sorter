@@ -502,11 +502,16 @@
   white-space: nowrap;
 }
 
+.gpkp-album-filtered-out {
+  display: none !important;
+}
+
 .gpkp-album-match-active {
   outline: 2px solid #7ab3ff !important;
   outline-offset: -2px !important;
   border-radius: 8px !important;
   background-color: rgba(66, 133, 244, 0.16) !important;
+  scroll-margin: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {

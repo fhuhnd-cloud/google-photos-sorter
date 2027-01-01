@@ -30,24 +30,24 @@ Eine schlanke **Chrome-Erweiterung (Manifest V3)** für ultraschnelles Aussortie
 | --- | --- |
 | `A` / `←` | Vorheriges Foto |
 | `D` / `→` | Nächstes Foto |
-| `X` / `Entf` / `⌫` | Foto in den Papierkorb verschieben (optional mit Auto-Bestätigung) |
+| `X` / `Entf` / `⌫` | Foto in den Papierkorb verschieben (Rückfrage wird standardmäßig übersprungen) |
 | `F` | Als Favorit markieren / aus Favoriten entfernen |
 | `E` / `V` | Archivieren (direkt oder über „Weitere Optionen → Archivieren“) |
-| `L` / `M` | „Zum Album hinzufügen“-Dialog öffnen und Suchfeld / Schnellfilter fokussieren |
+| `L` / `M` | „Zum Album hinzufügen“-Dialog öffnen (mit `↑`/`↓` wählen, `Enter` bestätigen) |
 | `S` / `⇧+S` | Foto-Stapel (Stack) öffnen bzw. vorwärts / rückwärts durchwechseln |
 | `T` | Im Stapel als **Top-Foto festlegen** (oder **Nur dieses behalten**, im Popup wählbar) |
 | `Z` / `Strg+Z` | „Rückgängig“-Button im Google-Fotos-Snackbar anklicken |
 | `Leertaste` | Zoom umschalten (bei Videos wird Play/Pause nativ durchgereicht) |
 | `?` | Kompaktes Shortcut-Overlay (HUD) ein- / ausblenden |
 
-> **Hinweis zu `L` / `M` (Zum Album hinzufügen):** Falls Google Fotos im Album-Dialog kein eigenes Suchfeld anzeigt, blendet die Erweiterung automatisch eine schlanke Schnellfilter-Leiste ein. Du kannst sofort tippen, mit `↑`/`↓` wählen und mit `Enter` bestätigen.
+> **Hinweis zu `L` / `M` (Zum Album hinzufügen):** In jedem geöffneten Album-Dialog oder -Menü (auch manuell geöffnet oder mit eigenem Suchfeld) kannst du direkt mit `↑`/`↓` (bzw. `Pos1`/`Ende`) durch die Einträge navigieren und mit `Enter` bestätigen. Falls Google Fotos kein eigenes Suchfeld anzeigt, blendet die Erweiterung automatisch eine Schnellfilter-Leiste ein.
 
 ---
 
 ## Einstellungen im Popup
 
 - **Erweiterung aktiv:** Pausiert oder aktiviert alle Shortcuts mit einem Klick.
-- **Lösch-Bestätigung automatisch klicken:** Wenn aktiv, bestätigt `X` / `Entf` / `⌫` den Dialog „In Papierkorb verschieben“ automatisch (und bei `T` im Modus „Nur dieses behalten“ ebenfalls).
+- **Lösch-Bestätigung automatisch klicken:** Standardmäßig **aktiv** – überspringt die Rückfrage „In Papierkorb verschieben“ bei `X` / `Entf` / `⌫` (und bei `T` im Modus „Nur dieses behalten“ ebenfalls). Auf Wunsch im Popup abschaltbar.
 - **Taste `T` im Foto-Stapel:** Wähle zwischen:
   - *Als Top-Foto festlegen* (markiert nur das Favoritenbild im Stapel),
   - *Nur dieses behalten* (räumt die übrigen Fotos im Stapel auf).

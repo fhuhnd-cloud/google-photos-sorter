@@ -16,7 +16,7 @@
 
   const DEFAULT_SETTINGS = {
     enabled: true,
-    autoConfirmDelete: false,
+    autoConfirmDelete: true,
     topPickMode: 'setTopPick', // 'setTopPick' | 'keepOnlyThis'
     showBadge: true,
     debugMode: false,
@@ -195,7 +195,7 @@
         { keys: ['X', 'Entf', '⌫'], desc: 'In Papierkorb verschieben' },
         { keys: ['F'], desc: 'Als Favorit markieren / entfernen' },
         { keys: ['E', 'V'], desc: 'Archivieren / Aus Archiv entfernen' },
-        { keys: ['L', 'M'], desc: 'Zum Album hinzufügen + Filter' },
+        { keys: ['L', 'M'], desc: 'Zum Album hinzufügen (↑↓ + Enter)' },
         { keys: ['Z', 'Strg+Z'], desc: 'Rückgängig (Snackbar)' },
       ],
     },
@@ -608,9 +608,6 @@
     if (event.isComposing || event.keyCode === 229) return;
     if (!settings.enabled) return;
 
-    // Eingabefeld-Schutz: bei fokussiertem Input/Textarea/Contenteditable sofort pausieren
-    if (isInputFocused(event)) return;
-
     const key = String(event.key || '').toLowerCase();
     const code = event.code || '';
     const hasCtrlOrMeta = event.ctrlKey || event.metaKey;
@@ -632,8 +629,49 @@
       return;
     }
 
+    const inputFocused = isInputFocused(event);
+
+    // Im geöffneten Album-Dialog oder Dropdown-Menü: ↑/↓ (bzw. Pos1/Ende) navigieren, Enter bestätigt
+    if (
+      !hasCtrlOrMeta &&
+      !hasAlt &&
+      !event.shiftKey &&
+      (event.key === 'ArrowDown' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'Home' ||
+        event.key === 'End' ||
+        event.key === 'Enter' ||
+        event.key === 'Escape')
+    ) {
+      const albumHandled = actions.handleAlbumMenuKey(event, { inEditableInput: inputFocused });
+      if (albumHandled?.handled) {
+        consume(event);
+        if (albumHandled.result?.message) {
+          showToast(albumHandled.result.message, albumHandled.result.tone || 'success');
+        }
+        if (settings.debugMode) {
+          console.log('[Keyboard Pro DEBUG] Album-Navigation →', event.key, albumHandled);
+        }
+        return;
+      }
+    }
+
+    // Eingabefeld-Schutz: bei fokussiertem Input/Textarea/Contenteditable sofort pausieren
+    if (inputFocused) return;
+
     // Bei geöffnetem Google-Fotos-Dialog alle Foto-Shortcuts pausieren
+    // (Ausnahme: erneutes Drücken von Löschen bestätigt einen bereits offenen Lösch-Dialog bei aktivem Auto-Löschen)
     if (actions.hasOpenGoogleDialog()) {
+      if (
+        settings.autoConfirmDelete &&
+        !hasCtrlOrMeta &&
+        !hasAlt &&
+        ((key === 'x' && !event.shiftKey) || event.key === 'Delete' || event.key === 'Backspace')
+      ) {
+        if (event.repeat) return;
+        consume(event);
+        runAction('confirmOpenDeleteDialog', () => actions.confirmOpenDeleteDialog(), { lock: true });
+      }
       return;
     }
 

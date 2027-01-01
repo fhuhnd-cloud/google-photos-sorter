@@ -55,8 +55,10 @@
     hashedItems: [],
     results: null,
     confirmBatch: false,
+    confirmGroupId: null,
     failedCount: 0,
     topError: '',
+    lastStatusTone: 'info',
     lastStatusText: 'Bereit — wähle Bereich und starte den Scan in der Rasteransicht.',
   };
 
@@ -549,7 +551,11 @@
 
     if (hasPopoverSupport()) {
       try {
-        if (!toastEl.matches(':popover-open')) {
+        const hasOpenModal = Boolean(dupDialogEl?.open || hudDialogEl?.open);
+        if (toastEl.matches(':popover-open') && hasOpenModal) {
+          toastEl.hidePopover();
+          toastEl.showPopover();
+        } else if (!toastEl.matches(':popover-open')) {
           toastEl.showPopover();
         }
       } catch (_) {
@@ -738,6 +744,7 @@
     tabExact.addEventListener('click', () => {
       dupState.activeTab = 'exact';
       dupState.confirmBatch = false;
+      dupState.confirmGroupId = null;
       renderDuplicateResults();
     });
 
@@ -750,6 +757,7 @@
     tabSimilar.addEventListener('click', () => {
       dupState.activeTab = 'similar';
       dupState.confirmBatch = false;
+      dupState.confirmGroupId = null;
       renderDuplicateResults();
     });
 
@@ -761,6 +769,7 @@
     batchBtn.hidden = true;
     batchBtn.addEventListener('click', () => {
       dupState.confirmBatch = true;
+      dupState.confirmGroupId = null;
       renderDuplicateResults();
     });
 
@@ -813,6 +822,7 @@
     dlg.addEventListener('close', () => {
       dlg.returnValue = '';
       dupState.confirmBatch = false;
+      dupState.confirmGroupId = null;
     });
 
     if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -922,6 +932,7 @@
 
   function removeDeletedFromState(deletedIds) {
     if (!deletedIds || deletedIds.size === 0) return;
+    dupState.confirmGroupId = null;
     dupState.hashedItems = dupState.hashedItems.filter((item) => !deletedIds.has(item.photoId));
     if (dupState.results) {
       for (const g of dupState.results.exactGroups) {
@@ -940,17 +951,20 @@
 
   /**
    * Löscht ausgewählte Duplikate sicher aus dem Google-Fotos-DOM:
-   * Schließt das modale <dialog> VOR den DOM-Klicks (da `showModal()` die Seite inert macht!)
-   * und öffnet es nach Abschluss mit aktualisierten Gruppen wieder.
+   * Schließt das modale <dialog> SOFORT (ohne Exit-Transition) VOR den DOM-Klicks,
+   * da `showModal()` die Seite inert macht, und öffnet es nach Abschluss wieder.
    */
   async function deletePhotosFromScanner(targets, labelPrefix = 'Lösche Duplikat') {
     if (dupState.deleting || !targets || targets.length === 0) return;
     dupState.deleting = true;
+    dupState.confirmGroupId = null;
 
     const wasOpen = Boolean(dupDialogEl?.open);
-    if (wasOpen) {
+    if (wasOpen && dupDialogEl) {
+      dupDialogEl.setAttribute('data-instant-close', 'true');
+      dupDialogEl.removeAttribute('data-closing');
       dupDialogEl.close();
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, 140));
     }
 
     // Von unten nach oben löschen, damit sich Scroll-Offsets oberer Fotos nicht verschieben
@@ -958,6 +972,9 @@
     const deletedIds = new Set();
     const failedReasons = [];
     let failed = 0;
+    let consecutiveFailures = 0;
+    let abortedEarly = false;
+    let finalToast = null;
 
     try {
       for (let i = 0; i < orderedTargets.length; i++) {
@@ -970,9 +987,15 @@
         });
         if (res?.ok) {
           deletedIds.add(target.photoId);
+          consecutiveFailures = 0;
         } else {
           failed++;
+          consecutiveFailures++;
           failedReasons.push(res?.detail || res?.message || 'unbekannt');
+          if (consecutiveFailures >= 5 && i < orderedTargets.length - 1) {
+            abortedEarly = true;
+            break;
+          }
         }
         await new Promise((r) => setTimeout(r, 150));
       }
@@ -981,38 +1004,48 @@
 
       if (failed > 0) {
         const firstReason = failedReasons[0] || 'unbekannt';
+        const abortSuffix = abortedEarly ? ' · Abgebrochen nach 5 Fehlern in Folge' : '';
         console.warn('[Keyboard Pro] Duplikat-Löschen fehlgeschlagen:', {
           deleted: deletedIds.size,
           failed,
+          abortedEarly,
           reasons: failedReasons.slice(0, 5),
         });
+        dupState.lastStatusTone = 'warning';
         dupState.lastStatusText =
           deletedIds.size > 0
-            ? `${deletedIds.size} verschoben, ${failed} fehlgeschlagen (${firstReason})`
-            : `Löschen fehlgeschlagen (${firstReason}) — DevTools-Konsole prüfen`;
-        if (dupElements?.statusText) {
-          dupElements.statusText.textContent = dupState.lastStatusText;
-        }
-        showToast(
-          deletedIds.size > 0
-            ? `⚠️ ${deletedIds.size} gelöscht, ${failed} fehlgeschlagen (${firstReason})`
-            : `⚠️ Löschen fehlgeschlagen (${firstReason})`,
-          'warning'
-        );
+            ? `${deletedIds.size} verschoben, ${failed} fehlgeschlagen (${firstReason})${abortSuffix}`
+            : `Löschen fehlgeschlagen (${firstReason})${abortSuffix} — DevTools-Konsole prüfen`;
+        finalToast = {
+          message:
+            deletedIds.size > 0
+              ? `⚠️ ${deletedIds.size} gelöscht, ${failed} fehlgeschlagen (${firstReason})${abortSuffix}`
+              : `⚠️ Löschen fehlgeschlagen (${firstReason})${abortSuffix}`,
+          tone: 'warning',
+        };
       } else if (deletedIds.size > 0) {
+        dupState.lastStatusTone = 'success';
         dupState.lastStatusText = `${deletedIds.size} Foto(s) verifiziert in den Papierkorb verschoben.`;
-        if (dupElements?.statusText) {
-          dupElements.statusText.textContent = dupState.lastStatusText;
-        }
-        showToast(`🗑 ${deletedIds.size} Foto(s) in Papierkorb verschoben`, 'success');
+        finalToast = {
+          message: `🗑 ${deletedIds.size} Foto(s) in Papierkorb verschoben`,
+          tone: 'success',
+        };
+      }
+      if (dupElements?.statusText) {
+        dupElements.statusText.textContent = dupState.lastStatusText;
+        dupElements.statusText.dataset.tone = dupState.lastStatusTone;
       }
     } finally {
       dupState.deleting = false;
       if (wasOpen && dupDialogEl) {
+        dupDialogEl.removeAttribute('data-instant-close');
+        dupDialogEl.removeAttribute('data-closing');
         syncDupViewNotice();
         renderDuplicateResults();
-        dupDialogEl.removeAttribute('data-closing');
         dupDialogEl.showModal();
+      }
+      if (finalToast) {
+        showToast(finalToast.message, finalToast.tone);
       }
     }
   }
@@ -1030,9 +1063,12 @@
 
   function renderDuplicateResults() {
     if (!dupElements) return;
-    const { tabExact, tabSimilar, batchBtn, confirmBar, confirmText, body, scanBtn } = dupElements;
+    const { tabExact, tabSimilar, batchBtn, confirmBar, confirmText, statusText, body, scanBtn } = dupElements;
 
     scanBtn.textContent = dupState.scanning ? 'Stoppen & auswerten' : 'Scan starten';
+    if (statusText) {
+      statusText.dataset.tone = dupState.lastStatusTone || 'info';
+    }
 
     const exactCount = dupState.results?.stats?.exactGroupCount || 0;
     const exactDelCount = dupState.results?.stats?.exactDeletableCount || 0;
@@ -1084,20 +1120,73 @@
 
       const head = document.createElement('div');
       head.className = 'gpkp-dup-group-head';
+
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'gpkp-dup-group-title-wrap';
       const headTitle = document.createElement('strong');
       headTitle.textContent =
         group.category === 'exact'
           ? `Exakte Gruppe ${gIdx + 1} · ${group.items.length} Fotos (100 %)`
           : `Ähnliche Gruppe ${gIdx + 1} · ${group.items.length} Fotos (~${group.similarity} %)`;
-      head.appendChild(headTitle);
+      titleWrap.appendChild(headTitle);
 
       if (group.category === 'exact') {
         const sub = document.createElement('span');
         sub.className = 'gpkp-dup-meta';
         sub.textContent = 'Früherer Zeitstempel wird behalten';
-        head.appendChild(sub);
+        titleWrap.appendChild(sub);
       }
+
+      const groupActions = document.createElement('div');
+      groupActions.className = 'gpkp-dup-group-actions';
+      const deleteGroupBtn = document.createElement('button');
+      deleteGroupBtn.type = 'button';
+      deleteGroupBtn.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
+      deleteGroupBtn.textContent = `🗑 Alle ${group.items.length} Fotos der Gruppe löschen`;
+      deleteGroupBtn.disabled = Boolean(dupState.scanning || dupState.deleting);
+      deleteGroupBtn.addEventListener('click', () => {
+        dupState.confirmBatch = false;
+        dupState.confirmGroupId = group.id;
+        renderDuplicateResults();
+      });
+      groupActions.appendChild(deleteGroupBtn);
+
+      head.append(titleWrap, groupActions);
       groupEl.appendChild(head);
+
+      if (dupState.confirmGroupId === group.id) {
+        const groupConfirmBar = document.createElement('div');
+        groupConfirmBar.className = 'gpkp-dup-confirm-bar gpkp-dup-group-confirm';
+
+        const groupConfirmText = document.createElement('span');
+        groupConfirmText.textContent = `Wirklich alle ${group.items.length} Fotos dieser Gruppe (ohne Kopie zu behalten) in den Papierkorb verschieben?`;
+
+        const groupConfirmActions = document.createElement('div');
+        groupConfirmActions.style.display = 'flex';
+        groupConfirmActions.style.gap = '6px';
+
+        const groupConfirmYes = document.createElement('button');
+        groupConfirmYes.type = 'button';
+        groupConfirmYes.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
+        groupConfirmYes.textContent = `Ja, alle ${group.items.length} löschen`;
+        groupConfirmYes.addEventListener('click', () => {
+          dupState.confirmGroupId = null;
+          deletePhotosFromScanner([...group.items], 'Lösche Gruppen-Foto');
+        });
+
+        const groupConfirmNo = document.createElement('button');
+        groupConfirmNo.type = 'button';
+        groupConfirmNo.className = 'gpkp-dup-btn';
+        groupConfirmNo.textContent = 'Abbrechen';
+        groupConfirmNo.addEventListener('click', () => {
+          dupState.confirmGroupId = null;
+          renderDuplicateResults();
+        });
+
+        groupConfirmActions.append(groupConfirmYes, groupConfirmNo);
+        groupConfirmBar.append(groupConfirmText, groupConfirmActions);
+        groupEl.appendChild(groupConfirmBar);
+      }
 
       const grid = document.createElement('div');
       grid.className = 'gpkp-dup-grid';
@@ -1202,7 +1291,10 @@
     dupState.abortController = ac;
     dupState.scanning = true;
     dupState.confirmBatch = false;
+    dupState.confirmGroupId = null;
+    dupState.lastStatusTone = 'info';
     dupElements.progressFill.style.width = '0%';
+    dupElements.statusText.dataset.tone = 'info';
     dupElements.statusText.textContent = 'Sammle sichtbare Fotos…';
     renderDuplicateResults();
 

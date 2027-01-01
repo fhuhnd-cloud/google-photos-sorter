@@ -69,14 +69,46 @@
       labels: [
         'In Papierkorb verschieben',
         'In den Papierkorb verschieben',
+        'In den Papierkorb',
+        'In Papierkorb',
+        'Auswahl löschen',
+        'Element löschen',
+        'Elemente löschen',
         'Löschen',
         'Papierkorb',
         'Move to trash',
         'Move to bin',
         'Delete',
+        'Trash',
+        'Bin',
       ],
-      contains: ['papierkorb verschieben', 'move to trash', 'move to bin'],
-      exclude: ['abbrechen', 'cancel', 'endgültig', 'permanently', 'wiederherstellen', 'restore', 'leeren', 'empty'],
+      contains: [
+        'papierkorb verschieben',
+        'in den papierkorb',
+        'in papierkorb',
+        'move to trash',
+        'move to bin',
+        'löschen',
+        'delete',
+      ],
+      exclude: [
+        'abbrechen',
+        'cancel',
+        'endgültig',
+        'permanently',
+        'wiederherstellen',
+        'restore',
+        'leeren',
+        'empty',
+        'aus album',
+        'remove from album',
+        'im papierkorb',
+        'papierkorb öffnen',
+        'view trash',
+        'open trash',
+        'aus papierkorb',
+        'von gerät',
+      ],
       roles: 'button, [role="button"], [role="menuitem"]',
       matchText: true,
       excludeNav: true,
@@ -589,6 +621,20 @@
       el.getAttribute('data-aria-label'),
     ].filter(Boolean);
 
+    if (
+      attrs.length === 0 &&
+      el.matches?.('button, [role="button"]') &&
+      el.parentElement &&
+      el.parentElement.querySelectorAll('button, [role="button"]').length <= 1
+    ) {
+      const parentAttrs = [
+        el.parentElement.getAttribute?.('data-tooltip'),
+        el.parentElement.getAttribute?.('aria-label'),
+        el.parentElement.getAttribute?.('title'),
+      ].filter(Boolean);
+      attrs.push(...parentAttrs);
+    }
+
     if (matchText) {
       const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
       if (text && text.length <= 120) {
@@ -866,7 +912,7 @@
    * Sendet ein synthetisches KeyboardEvent und markiert es in `syntheticEvents`,
    * damit unser eigener Capture-Listener es ignoriert.
    */
-  function dispatchSyntheticKey(key, code, keyCode, target) {
+  function dispatchSyntheticKey(key, code, keyCode, target, mods = {}) {
     const recipient = target || document.activeElement || document.body || document;
     const init = {
       key,
@@ -876,6 +922,10 @@
       bubbles: true,
       cancelable: true,
       composed: true,
+      shiftKey: Boolean(mods.shiftKey),
+      ctrlKey: Boolean(mods.ctrlKey),
+      altKey: Boolean(mods.altKey),
+      metaKey: Boolean(mods.metaKey),
     };
     const kd = new KeyboardEvent('keydown', init);
     syntheticEvents.add(kd);
@@ -996,6 +1046,42 @@
   }
 
   /**
+   * Prüft die gesamte Vorfahren-Kette bis document.body auf echte Sichtbarkeit
+   * (display, visibility, opacity und optional pointer-events).
+   */
+  function isAncestorChainVisible(el, { minOpacity = 0.05, requirePointerEvents = true } = {}) {
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.nodeType !== 1) {
+        cur = cur.parentElement;
+        continue;
+      }
+      if (cur.hidden) return false;
+      const style = window.getComputedStyle(cur);
+      if (style) {
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+          return false;
+        }
+        const rawOpacity = style.opacity !== undefined && style.opacity !== '' ? style.opacity : cur.style?.opacity;
+        if (rawOpacity !== undefined && rawOpacity !== '') {
+          const opacity = parseFloat(rawOpacity);
+          if (!Number.isNaN(opacity) && opacity <= minOpacity) {
+            return false;
+          }
+        }
+        if (requirePointerEvents) {
+          const pe = String(style.pointerEvents || cur.style?.pointerEvents || '').toLowerCase();
+          if (pe === 'none') {
+            return false;
+          }
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
+  /**
    * Prüft, ob ein Dialog-Element tatsächlich offen/aktiv ist (unterstützt auch 0×0-Wrapper von Google Wiz/MDC,
    * sofern sichtbare interaktive Elemente darin liegen).
    */
@@ -1004,8 +1090,7 @@
     if (isExtensionElement(el)) return false;
     if (el.hidden || el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
 
-    const style = window.getComputedStyle(el);
-    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+    if (!isAncestorChainVisible(el, { minOpacity: 0.05, requirePointerEvents: true })) {
       return false;
     }
 
@@ -1145,7 +1230,8 @@
       simulateClick(btn);
 
       const closed = await waitForCondition(() => !isDialogElementOpen(dialog), {
-        timeoutMs: 220,
+        timeoutMs: 450,
+        pollMs: 50,
       });
       if (closed) {
         return true;
@@ -1155,7 +1241,8 @@
         const retryBtn = findBtnInDialog(dialog) || btn;
         dispatchSyntheticKey('Enter', 'Enter', 13, retryBtn);
         const closedAfterEnter = await waitForCondition(() => !isDialogElementOpen(dialog), {
-          timeoutMs: 220,
+          timeoutMs: 450,
+          pollMs: 50,
         });
         if (closedAfterEnter) {
           return true;
@@ -1307,40 +1394,62 @@
   };
 
   /**
-   * Prüft, ob ein Aktions-Button tatsächlich sichtbar und anklickbar ist (opacity > 0.1, pointerEvents !== 'none').
+   * Prüft, ob ein Aktions-Button tatsächlich sichtbar und anklickbar ist (gesamte Vorfahren-Kette:
+   * display/visibility/opacity > 0.1/pointer-events !== 'none').
    * Schließt Seitenleisten/Info-Panels und optional alles außerhalb der oberen Aktionsleiste aus.
    */
   function isVisibleActionButton(el, { topBarOnly = false } = {}) {
     if (!isElementUsable(el)) return false;
     if (isNavElement(el)) return false;
     if (el.closest('aside, [role="complementary"]')) return false;
+    if (!isAncestorChainVisible(el, { minOpacity: 0.1, requirePointerEvents: true })) return false;
 
-    const style = window.getComputedStyle(el);
-    const opacity = parseFloat(style?.opacity ?? el.style?.opacity ?? '1');
-    if (!Number.isNaN(opacity) && opacity <= 0.1) return false;
-    if (String(style?.pointerEvents || el.style?.pointerEvents || '').toLowerCase() === 'none') {
-      return false;
+    if (typeof el.checkVisibility === 'function') {
+      try {
+        if (!el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) {
+          return false;
+        }
+      } catch (_) {
+        // Fallback auf getComputedStyle + getBoundingClientRect
+      }
     }
 
     if (topBarOnly) {
       const r = el.getBoundingClientRect();
-      if (!r || r.top >= 140) return false;
+      if (!r || r.width <= 0 || r.height <= 0 || r.bottom <= 4 || r.top < -4 || r.top >= 140 || r.right <= 4) {
+        return false;
+      }
     }
 
     return true;
   }
 
+  function getUndoContainerText(undoBtn) {
+    if (!undoBtn) return '';
+    const container = undoBtn.closest('[role="alert"], [role="status"], [aria-live]') || undoBtn.parentElement;
+    return container ? String(container.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  }
+
   /**
    * Verschiebt das aktuelle Foto in den Papierkorb (X / Entf / Backspace).
-   * Überspringt den Bestätigungsdialog standardmäßig automatisch und behandelt 2-stufige Stapel-Auswahldialoge.
+   * Überspringt den Bestätigungsdialog standardmäßig automatisch und behandelt 2-stufige
+   * sowie Radio-basierte Stapel-Auswahldialoge.
    */
   async function deletePhoto({
     autoConfirm = true,
     directBtnOverride = null,
     requireVisibleDirectBtn = false,
+    allowShortcutTrigger = false,
+    photoId = null,
   } = {}) {
     const beforeDialogs = new Set(getOpenGoogleDialogs());
     const existingUndo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
+    const existingUndoContainerText = getUndoContainerText(existingUndo);
+    const startedInGrid = Boolean(
+      photoId &&
+        !String(window.location.pathname || '').includes('/photo/') &&
+        findGridTileLink(photoId)
+    );
 
     let triggered = false;
     if (directBtnOverride) {
@@ -1367,11 +1476,16 @@
         if (directBtn) {
           simulateClick(directBtn);
           triggered = true;
-        } else {
+        } else if (!allowShortcutTrigger) {
           const menuRes = await openMenuAndClick(SELECTORS.moreOptionsBtn, SELECTORS.deleteBtn);
           triggered = menuRes.ok;
         }
       }
+    }
+
+    if (!triggered && allowShortcutTrigger) {
+      dispatchSyntheticKey('#', 'Digit3', 51, document.body, { shiftKey: true });
+      triggered = true;
     }
 
     if (!triggered) {
@@ -1393,11 +1507,8 @@
 
     const findDeleteOutcome = (skipDialogs = beforeDialogs) => {
       const dialogs = getOpenGoogleDialogs();
-      const ordered = [
-        ...dialogs.filter((d) => !skipDialogs.has(d)).reverse(),
-        ...dialogs.filter((d) => skipDialogs.has(d)).reverse(),
-      ];
-      for (const dialog of ordered) {
+      const newDialogs = dialogs.filter((d) => !skipDialogs.has(d)).reverse();
+      for (const dialog of newDialogs) {
         const singleChoice = findBestElement(STACK_DELETE_SINGLE_SPEC, { root: dialog });
         if (singleChoice) {
           return { type: 'stack-single-dialog', dialog, btn: singleChoice };
@@ -1408,14 +1519,21 @@
         }
       }
       const undo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
-      if (undo && undo !== existingUndo) {
-        return { type: 'already-deleted', btn: undo };
+      if (undo) {
+        const undoText = getUndoContainerText(undo);
+        if (undo !== existingUndo || (undoText && undoText !== existingUndoContainerText)) {
+          return { type: 'already-deleted', btn: undo };
+        }
+      }
+      if (startedInGrid && !findGridTileLink(photoId)) {
+        return { type: 'already-deleted', btn: null };
       }
       return null;
     };
 
     const outcome = await waitForCondition(() => findDeleteOutcome(beforeDialogs), {
       timeoutMs: 3500,
+      pollMs: 50,
     });
 
     if (!outcome) {
@@ -1428,43 +1546,72 @@
     }
 
     if (outcome.type === 'stack-single-dialog') {
-      const closedFirst = await clickDialogConfirmReliably(
-        (d) => findBestElement(STACK_DELETE_SINGLE_SPEC, { root: d }),
-        outcome.dialog
-      );
-      if (!closedFirst) {
-        return {
-          ok: false,
-          message: '⚠️ Stapel-Auswahldialog konnte nicht bestätigt werden',
-          tone: 'warning',
-          detail: 'stack-choice-dialog-still-open',
-        };
-      }
+      const isRadioOrInput =
+        outcome.btn.getAttribute('role') === 'radio' || outcome.btn.tagName === 'INPUT';
 
-      const secondOutcome = await waitForCondition(
-        () => {
-          const dialogs = getOpenGoogleDialogs();
-          for (let i = dialogs.length - 1; i >= 0; i--) {
-            const btn = findDeleteConfirmButton(dialogs[i]);
-            if (btn) return { dialog: dialogs[i], btn };
-          }
-          return null;
-        },
-        { timeoutMs: 600 }
-      );
-
-      if (secondOutcome) {
-        const closedSecond = await clickDialogConfirmReliably(
-          findDeleteConfirmButton,
-          secondOutcome.dialog
-        );
-        if (!closedSecond) {
+      if (isRadioOrInput) {
+        simulateClick(outcome.btn);
+        await waitForCondition(() => isCheckboxChecked(outcome.btn), {
+          timeoutMs: 200,
+          pollMs: 40,
+        });
+        const confirmBtn = findDeleteConfirmButton(outcome.dialog);
+        if (!confirmBtn) {
           return {
             ok: false,
-            message: '⚠️ Lösch-Dialog konnte nicht automatisch bestätigt werden',
+            message: '⚠️ Bestätigungsbutton im Stapel-Dialog nicht gefunden',
             tone: 'warning',
-            detail: 'second-dialog-still-open',
+            detail: 'stack-choice-confirm-not-found',
           };
+        }
+        const closed = await clickDialogConfirmReliably(findDeleteConfirmButton, outcome.dialog);
+        if (!closed) {
+          return {
+            ok: false,
+            message: '⚠️ Stapel-Auswahldialog konnte nicht bestätigt werden',
+            tone: 'warning',
+            detail: 'stack-choice-dialog-still-open',
+          };
+        }
+      } else {
+        const closedFirst = await clickDialogConfirmReliably(
+          (d) => findBestElement(STACK_DELETE_SINGLE_SPEC, { root: d }),
+          outcome.dialog
+        );
+        if (!closedFirst) {
+          return {
+            ok: false,
+            message: '⚠️ Stapel-Auswahldialog konnte nicht bestätigt werden',
+            tone: 'warning',
+            detail: 'stack-choice-dialog-still-open',
+          };
+        }
+
+        const secondOutcome = await waitForCondition(
+          () => {
+            const dialogs = getOpenGoogleDialogs();
+            for (let i = dialogs.length - 1; i >= 0; i--) {
+              const btn = findDeleteConfirmButton(dialogs[i]);
+              if (btn) return { dialog: dialogs[i], btn };
+            }
+            return null;
+          },
+          { timeoutMs: 600, pollMs: 50 }
+        );
+
+        if (secondOutcome) {
+          const closedSecond = await clickDialogConfirmReliably(
+            findDeleteConfirmButton,
+            secondOutcome.dialog
+          );
+          if (!closedSecond) {
+            return {
+              ok: false,
+              message: '⚠️ Lösch-Dialog konnte nicht automatisch bestätigt werden',
+              tone: 'warning',
+              detail: 'second-dialog-still-open',
+            };
+          }
         }
       }
     } else if (outcome.type === 'dialog') {
@@ -3354,27 +3501,140 @@
     return Boolean(el && (el.getAttribute('aria-checked') === 'true' || el.checked === true));
   }
 
-  function findVisibleGridTrashBtn() {
+  const MATERIAL_TRASH_SVG_PREFIXES = [
+    'm6 19c0 1.1',
+    'm15 4v3h9v1h4v2',
+    'm19 4h-3.5l-1-1h-5l-1 1h5v2h14',
+    'm16 9v10h8v9h8',
+    'm7 21q-.825',
+    'm5 21v6h4v4h5v3h6v1h5v2h-1v15',
+    'm280-120q-33',
+  ];
+
+  const TRASH_SVG_EXCLUDE_TERMS = [
+    'abbrechen',
+    'cancel',
+    'schließen',
+    'close',
+    'auswahl aufheben',
+    'clear selection',
+    'teilen',
+    'share',
+    'hinzufügen',
+    'add',
+    'info',
+    'download',
+    'herunterladen',
+    'favorit',
+    'favorite',
+    'bearbeiten',
+    'edit',
+    'zurück',
+    'back',
+    'mehr',
+    'more',
+    'suchen',
+    'search',
+    'album',
+    'kopieren',
+    'copy',
+    'endgültig',
+    'permanently',
+    'leeren',
+    'empty',
+  ];
+
+  const DAY_SELECT_EXCLUDE_TERMS = [
+    'alle auswählen',
+    'alle fotos',
+    'select all',
+    'gesamten tag',
+    'select day',
+  ];
+
+  function isMaterialTrashSvgButton(el) {
+    if (!isVisibleActionButton(el, { topBarOnly: true })) return false;
+    const r = el.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    if (r.left < 120 && r.left <= vw * 0.35) return false;
+
+    const labels = getElementLabels(el, true).map(normalize);
+    if (labels.some((lbl) => TRASH_SVG_EXCLUDE_TERMS.some((term) => lbl.includes(term)))) {
+      return false;
+    }
+
+    const paths = el.querySelectorAll('svg path');
+    for (const p of paths) {
+      const d = String(p.getAttribute('d') || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+      if (d && MATERIAL_TRASH_SVG_PREFIXES.some((sig) => d.startsWith(sig) || d.includes(sig))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findVisibleGridTrashBtn({ excludeSet = null, allowSvgFallback = false } = {}) {
     const candidates = Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles));
     let bestEl = null;
     let bestScore = 0;
     for (let i = 0; i < candidates.length; i++) {
       const el = candidates[i];
       if (!isVisibleActionButton(el, { topBarOnly: true })) continue;
-      const score = scoreCandidate(el, SELECTORS.deleteBtn, i, candidates.length);
+      let score = scoreCandidate(el, SELECTORS.deleteBtn, i, candidates.length);
+      if (score > 0 && (!excludeSet || !excludeSet.has(el))) {
+        score += 200;
+      }
       if (score > bestScore) {
         bestScore = score;
         bestEl = el;
       }
     }
-    return bestEl;
+    if (bestEl) return bestEl;
+
+    if (allowSvgFallback) {
+      const svgBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(
+        (el) => isMaterialTrashSvgButton(el)
+      );
+      if (svgBtns.length > 0) {
+        return svgBtns.find((el) => !excludeSet || !excludeSet.has(el)) || svgBtns[0];
+      }
+    }
+    return null;
+  }
+
+  function isDayHeaderCheckbox(el) {
+    if (!el) return false;
+    if (el.closest?.('h1, h2, h3, [role="heading"]')) return true;
+    const labels = getElementLabels(el, false).map(normalize);
+    return labels.some((lbl) => DAY_SELECT_EXCLUDE_TERMS.some((term) => lbl.includes(term)));
+  }
+
+  function getCheckedCheckboxes() {
+    return Array.from(
+      document.querySelectorAll('[role="checkbox"][aria-checked="true"], input[type="checkbox"]')
+    ).filter((el) => !isExtensionElement(el) && isCheckboxChecked(el));
   }
 
   async function clearGridSelection() {
-    const checkedBoxes = Array.from(
-      document.querySelectorAll('[role="checkbox"][aria-checked="true"], input[type="checkbox"]')
-    ).filter((el) => !isExtensionElement(el) && isCheckboxChecked(el));
+    const clearSpec = {
+      labels: ['Auswahl aufheben', 'Alle abwählen', 'Clear selection', 'Deselect'],
+      contains: ['auswahl aufheben', 'alle abwählen', 'clear selection', 'deselect'],
+      exclude: [],
+      roles: 'button, [role="button"]',
+      matchText: true,
+      excludeNav: true,
+    };
+    const clearBtn = Array.from(document.querySelectorAll(clearSpec.roles)).find(
+      (el) => isVisibleActionButton(el, { topBarOnly: true }) && scoreCandidate(el, clearSpec, 0, 1) > 0
+    );
+    if (clearBtn) {
+      simulateClick(clearBtn);
+    }
 
+    const checkedBoxes = getCheckedCheckboxes();
     if (checkedBoxes.length > 0) {
       for (const box of checkedBoxes) {
         try {
@@ -3383,73 +3643,95 @@
           // Ignorieren
         }
       }
-    } else {
-      const clearSpec = {
-        labels: ['Auswahl aufheben', 'Alle abwählen', 'Clear selection', 'Deselect'],
-        contains: ['auswahl aufheben', 'alle abwählen', 'clear selection', 'deselect'],
-        exclude: [],
-        roles: 'button, [role="button"]',
-        matchText: true,
-        excludeNav: true,
-      };
-      const clearBtn = Array.from(document.querySelectorAll(clearSpec.roles)).find(
-        (el) => isVisibleActionButton(el, { topBarOnly: true }) && scoreCandidate(el, clearSpec, 0, 1) > 0
-      );
-      if (clearBtn) {
-        clearBtn.click();
-      } else {
-        return;
+      await new Promise((r) => setTimeout(r, 100));
+      for (const box of getCheckedCheckboxes()) {
+        try {
+          simulateClick(box);
+        } catch (_) {
+          // Ignorieren
+        }
       }
+    } else if (!clearBtn) {
+      return;
     }
 
-    await waitForCondition(() => {
-      const remaining = Array.from(
-        document.querySelectorAll('[role="checkbox"][aria-checked="true"], input[type="checkbox"]')
-      ).filter((el) => !isExtensionElement(el) && isCheckboxChecked(el));
-      return remaining.length === 0;
-    }, { timeoutMs: 450 });
+    const cleared = await waitForCondition(() => getCheckedCheckboxes().length === 0, {
+      timeoutMs: 400,
+      pollMs: 50,
+    });
+    if (!cleared) {
+      dispatchSyntheticKey('Escape', 'Escape', 27, document.activeElement || document.body);
+      await waitForCondition(() => getCheckedCheckboxes().length === 0, {
+        timeoutMs: 200,
+        pollMs: 50,
+      });
+    }
   }
 
   async function findGridTileWithScroll(photoId, scrollTop) {
     let tile = findGridTileLink(photoId);
     if (!tile && scrollTop !== null && scrollTop !== undefined) {
       const sc = findGridScrollContainer();
-      const offsets = [
-        scrollTop,
-        Math.max(0, scrollTop - 450),
-        scrollTop + 450,
-        Math.max(0, scrollTop - 1000),
-        scrollTop + 1000,
-      ];
-      for (const targetTop of offsets) {
+      const deltas = [0, -450, 450, -1000, 1000, -2000, 2000];
+      const offsets = [];
+      const seenOffsets = new Set();
+      for (const delta of deltas) {
+        const clamped = Math.max(0, scrollTop + delta);
+        if (!seenOffsets.has(clamped)) {
+          seenOffsets.add(clamped);
+          offsets.push(clamped);
+        }
+      }
+      for (let idx = 0; idx < offsets.length; idx++) {
+        const targetTop = offsets[idx];
         if (sc) {
           sc.scrollTop = targetTop;
           sc.dispatchEvent?.(new Event('scroll'));
           if (sc === document.scrollingElement || sc === document.documentElement || sc === document.body) {
             window.dispatchEvent?.(new Event('scroll'));
           }
+          if (typeof WheelEvent === 'function') {
+            try {
+              sc.dispatchEvent?.(new WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true }));
+            } catch (_) {
+              // Ignorieren in eingeschränkten Test-Umgebungen
+            }
+          }
         }
-        tile = await waitForCondition(() => findGridTileLink(photoId), { timeoutMs: 900 });
+        tile = await waitForCondition(() => findGridTileLink(photoId), {
+          timeoutMs: idx === 0 ? 1100 : 650,
+          pollMs: 60,
+        });
         if (tile) break;
       }
     }
 
     if (tile) {
       tile.scrollIntoView?.({ block: 'center' });
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 120));
+      tile = findGridTileLink(photoId) || tile;
     }
     return tile || null;
   }
 
   function findTileCheckbox(tile) {
     let cur = tile;
-    for (let depth = 0; depth < 4 && cur && cur !== document.body; depth++) {
-      const photoLinks = cur.querySelectorAll('a[href*="/photo/"]');
-      if (photoLinks.length > 1) break;
+    for (let depth = 0; depth < 5 && cur && cur !== document.body; depth++) {
+      const photoLinks = Array.from(cur.querySelectorAll('a[href*="/photo/"]'));
+      const distinctIds = new Set(
+        photoLinks.map((a) => extractPhotoIdFromUrl(String(a.getAttribute('href') || ''))).filter(Boolean)
+      );
+      if (distinctIds.size > 1) break;
 
       const nodes = Array.from(
         cur.querySelectorAll('[role="checkbox"], input[type="checkbox"], button, [role="button"]')
-      ).filter((el) => el !== tile && !isExtensionElement(el) && isElementConnectedAndNotDisplayNone(el));
+      ).filter(
+        (el) =>
+          el !== tile &&
+          !isExtensionElement(el) &&
+          isElementConnectedAndNotDisplayNone(el) &&
+          !isDayHeaderCheckbox(el)
+      );
 
       const semanticCb = nodes.find(
         (el) => el.getAttribute('role') === 'checkbox' || el.tagName === 'INPUT'
@@ -3472,6 +3754,48 @@
     return null;
   }
 
+  function isTileSelected(wrapper, checkbox) {
+    return (
+      isCheckboxChecked(checkbox) ||
+      Boolean(wrapper?.querySelector?.('[role="checkbox"][aria-checked="true"]'))
+    );
+  }
+
+  function dispatchPointerMouseSequence(el) {
+    if (!el) return;
+    const { clientX, clientY } = getClampedCenter(el);
+    const common = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX,
+      clientY,
+      button: 0,
+      buttons: 1,
+    };
+    try {
+      if (typeof PointerEvent === 'function') {
+        const pd = new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+        syntheticEvents.add(pd);
+        el.dispatchEvent(pd);
+      }
+      const md = new MouseEvent('mousedown', common);
+      syntheticEvents.add(md);
+      el.dispatchEvent(md);
+      if (typeof PointerEvent === 'function') {
+        const pu = new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+        syntheticEvents.add(pu);
+        el.dispatchEvent(pu);
+      }
+      const mu = new MouseEvent('mouseup', { ...common, buttons: 0 });
+      syntheticEvents.add(mu);
+      el.dispatchEvent(mu);
+    } catch (_) {
+      // Fallback auf click()
+    }
+  }
+
   async function selectTileCheckbox(tile, wrapper, checkbox) {
     tile.focus?.();
     simulateHover(tile);
@@ -3479,80 +3803,154 @@
       simulateHover(wrapper);
     }
 
-    if (isCheckboxChecked(checkbox)) return true;
+    if (isTileSelected(wrapper, checkbox)) return true;
 
-    // Zuerst einfacher Klick (verhindert Wiz-Doppeltoggle durch 5 Pointer-/Maus-Events)
+    // 1. Zuerst einfacher Klick (verhindert Wiz-Doppeltoggle)
     checkbox.click();
-    let checked = await waitForCondition(() => isCheckboxChecked(checkbox), {
-      timeoutMs: 450,
-      pollMs: 60,
+    let checked = await waitForCondition(() => isTileSelected(wrapper, checkbox), {
+      timeoutMs: 300,
+      pollMs: 50,
     });
     if (checked) return true;
 
-    simulateClick(checkbox);
-    checked = await waitForCondition(() => isCheckboxChecked(checkbox), {
+    // 2. Wiz jsaction-Sequenz: pointerdown -> mousedown -> pointerup -> mouseup,
+    //    anschließend nur click() senden, falls noch nicht ausgewählt (kein Doppel-Toggle).
+    dispatchPointerMouseSequence(checkbox);
+    if (!isTileSelected(wrapper, checkbox)) {
+      checkbox.click();
+    }
+    checked = await waitForCondition(() => isTileSelected(wrapper, checkbox), {
       timeoutMs: 450,
-      pollMs: 60,
+      pollMs: 50,
     });
     return Boolean(checked);
   }
 
+  function hasNewUndoSnackbar(existingUndo, existingUndoText) {
+    const undo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
+    if (!undo) return false;
+    if (undo !== existingUndo) return true;
+    const text = getUndoContainerText(undo);
+    return Boolean(text && text !== existingUndoText);
+  }
+
+  function collectDeleteDiagnostics(photoId, pathAReason, pathBReason) {
+    const topBarLabels = Array.from(document.querySelectorAll('button, [role="button"]'))
+      .filter((el) => isVisibleActionButton(el, { topBarOnly: true }))
+      .map((el) => getPrimaryLabel(el))
+      .filter(Boolean)
+      .slice(0, 12);
+    return {
+      photoId,
+      pathAReason: pathAReason || '',
+      pathBReason: pathBReason || '',
+      checkedCount: getCheckedCheckboxes().length,
+      openDialogCount: getOpenGoogleDialogs().length,
+      visibleTopBarLabels: topBarLabels,
+    };
+  }
+
+  async function exitViewerReliably() {
+    exitPhotoViewToGrid();
+    if (!String(window.location.pathname || '').includes('/photo/')) {
+      return;
+    }
+    const left1 = await waitForCondition(() => !String(window.location.pathname || '').includes('/photo/'), {
+      timeoutMs: 800,
+      pollMs: 50,
+    });
+    if (left1) return;
+
+    dispatchSyntheticKey('Escape', 'Escape', 27, document.activeElement || document.body);
+    const left2 = await waitForCondition(() => !String(window.location.pathname || '').includes('/photo/'), {
+      timeoutMs: 800,
+      pollMs: 50,
+    });
+    if (left2) return;
+
+    if (typeof window.history?.back === 'function') {
+      window.history.back();
+      await waitForCondition(() => !String(window.location.pathname || '').includes('/photo/'), {
+        timeoutMs: 1500,
+        pollMs: 50,
+      });
+    }
+  }
+
   /**
    * Löscht ein bestimmtes Foto aus dem Google-Fotos-Raster anhand seiner `photoId` mit strikter Nachprüfung:
-   * - Pfad A: CSS-hidden-tolerante Checkbox auswählen → auf aktiven oberen Papierkorb warten → löschen → verifizieren.
-   * - Pfad B (Fallback): Auswahl bereinigen → Foto öffnen → auf Viewer-Löschbutton warten → löschen → verifizieren → zurück ins Raster warten.
+   * - Pfad A: Checkbox auswählen → sichtbarer oberer Papierkorb (Label / Material-SVG / `#`) → verifizieren.
+   * - Pfad B (Fallback): Auswahl bereinigen → Foto öffnen → Viewer-Löschbutton → verifizieren → zuverlässig zurück ins Raster.
    */
   async function deleteGridPhotoById(photoId, { scrollTop = null, autoConfirm = true } = {}) {
     if (!photoId) {
       return { ok: false, message: '⚠️ Ungültige Foto-ID', tone: 'warning', detail: 'invalid-photo-id' };
     }
 
+    let pathAReason = '';
+    let pathBReason = '';
+
     let tile = await findGridTileWithScroll(photoId, scrollTop);
     if (!tile) {
+      pathAReason = 'tile-not-found';
+      console.warn('[Keyboard Pro] Delete-Diagnose:', collectDeleteDiagnostics(photoId, pathAReason, ''));
       return {
         ok: false,
         message: '⚠️ Foto im Raster nicht gefunden',
         tone: 'warning',
-        detail: 'tile-not-found',
+        detail: pathAReason,
       };
     }
 
-    // Pfad A: Verifizierte Checkbox-Auswahl im Raster + aktiver oberer Papierkorb-Button
+    // Pfad A: Verifizierte Checkbox-Auswahl im Raster + aktiver oberer Papierkorb-Button (inkl. SVG & `#`-Fallback)
     await clearGridSelection();
+    const beforeVisibleTrash = new Set(
+      Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles)).filter((el) =>
+        isVisibleActionButton(el, { topBarOnly: true })
+      )
+    );
     simulateHover(tile);
     if (tile.parentElement) simulateHover(tile.parentElement);
 
-    const cbInfo = await waitForCondition(() => findTileCheckbox(tile), { timeoutMs: 250, pollMs: 60 });
-    if (cbInfo) {
+    const cbInfo = await waitForCondition(() => findTileCheckbox(tile), { timeoutMs: 250, pollMs: 50 });
+    if (!cbInfo) {
+      pathAReason = 'checkbox-not-found';
+    } else {
       const checked = await selectTileCheckbox(tile, cbInfo.wrapper, cbInfo.checkbox);
-      if (checked) {
+      if (!checked) {
+        pathAReason = 'checkbox-toggle-failed';
+      } else {
         const existingUndo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
-        const visibleTrashBtn = await waitForCondition(() => findVisibleGridTrashBtn(), {
-          timeoutMs: 1500,
-          pollMs: 60,
+        const existingUndoText = getUndoContainerText(existingUndo);
+        const visibleTrashBtn = await waitForCondition(
+          () => findVisibleGridTrashBtn({ excludeSet: beforeVisibleTrash, allowSvgFallback: true }),
+          { timeoutMs: 1500, pollMs: 60 }
+        );
+        const delRes = await deletePhoto({
+          autoConfirm: true,
+          directBtnOverride: visibleTrashBtn,
+          requireVisibleDirectBtn: true,
+          allowShortcutTrigger: !visibleTrashBtn,
+          photoId,
         });
-        if (visibleTrashBtn) {
-          const delRes = await deletePhoto({
-            autoConfirm: true,
-            directBtnOverride: visibleTrashBtn,
-            requireVisibleDirectBtn: true,
-          });
-          if (delRes.ok) {
-            const verified = await waitForCondition(() => {
-              if (!findGridTileLink(photoId)) return true;
-              const undo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
-              return Boolean(undo && undo !== existingUndo);
-            }, { timeoutMs: 2500, pollMs: 60 });
-
-            if (verified) {
-              return {
-                ok: true,
-                message: '🗑 In Papierkorb verschoben',
-                tone: 'success',
-                detail: 'grid-checkbox-verified',
-              };
-            }
+        if (delRes.ok) {
+          const verified = await waitForCondition(
+            () => !findGridTileLink(photoId) || hasNewUndoSnackbar(existingUndo, existingUndoText),
+            { timeoutMs: 3000, pollMs: 60 }
+          );
+          if (verified) {
+            return {
+              ok: true,
+              message: '🗑 In Papierkorb verschoben',
+              tone: 'success',
+              detail: visibleTrashBtn ? 'grid-checkbox-verified' : 'grid-shortcut-verified',
+            };
           }
+          pathAReason = 'grid-postcheck-not-deleted';
+        } else {
+          pathAReason = visibleTrashBtn
+            ? delRes.detail || 'grid-delete-failed'
+            : `no-grid-trash+${delRes.detail || 'shortcut-failed'}`;
         }
         await clearGridSelection();
       }
@@ -3561,10 +3959,10 @@
     // Pfad B: Auswahl bereinigen → Foto öffnen → löschen → verifizieren → zurück zur Rasteransicht warten
     await clearGridSelection();
     const existingUndoBeforeB = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
+    const existingUndoTextB = getUndoContainerText(existingUndoBeforeB);
     tile = findGridTileLink(photoId);
     if (!tile) {
-      const undo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
-      if (undo && undo !== existingUndoBeforeB) {
+      if (hasNewUndoSnackbar(existingUndoBeforeB, existingUndoTextB)) {
         return {
           ok: true,
           message: '🗑 In Papierkorb verschoben',
@@ -3572,19 +3970,29 @@
           detail: 'tile-already-trashed',
         };
       }
+      pathBReason = 'tile-lost-before-open';
+      console.warn('[Keyboard Pro] Delete-Diagnose:', collectDeleteDiagnostics(photoId, pathAReason, pathBReason));
       return {
         ok: false,
         message: '⚠️ Foto im Raster vor Öffnen verschwunden',
         tone: 'warning',
-        detail: 'tile-lost-before-open',
+        detail: `${pathAReason} / ${pathBReason}`,
       };
     }
 
-    const beforeDeleteBtns = new Set(Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles)));
-    const findFreshDeleteBtn = () =>
-      Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles)).find(
-        (el) => !beforeDeleteBtns.has(el) && scoreCandidate(el, SELECTORS.deleteBtn, 0, 1) > 0
-      ) || null;
+    const beforeDeleteBtns = new Set(
+      Array.from(document.querySelectorAll('button, [role="button"], [role="menuitem"]'))
+    );
+    const findFreshDeleteBtn = () => {
+      const roleCandidates = Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles)).filter(
+        (el) => !beforeDeleteBtns.has(el)
+      );
+      const labeled = roleCandidates.find(
+        (el) => scoreCandidate(el, SELECTORS.deleteBtn, 0, Math.max(1, roleCandidates.length)) > 0
+      );
+      if (labeled) return labeled;
+      return roleCandidates.find((el) => isMaterialTrashSvgButton(el)) || null;
+    };
 
     tile.click();
     const openedFast = await waitForCondition(
@@ -3601,67 +4009,77 @@
     );
     const enteredPhotoRoute = String(window.location.pathname || '').includes(photoId);
 
-    const viewerTrashBtn = await waitForCondition(
-      () => (enteredPhotoRoute ? findBestElement(SELECTORS.deleteBtn) : findFreshDeleteBtn()),
-      { timeoutMs: 2500, pollMs: 60 }
-    );
+    let viewerTrashBtn = await waitForCondition(() => findFreshDeleteBtn(), {
+      timeoutMs: 600,
+      pollMs: 50,
+    });
+    if (!viewerTrashBtn && enteredPhotoRoute) {
+      viewerTrashBtn = await waitForCondition(
+        () => findVisibleGridTrashBtn({ excludeSet: beforeDeleteBtns, allowSvgFallback: true }),
+        { timeoutMs: 1900, pollMs: 60 }
+      );
+    }
 
-    if (!viewerTrashBtn) {
+    if (!viewerTrashBtn && !enteredPhotoRoute) {
+      pathBReason = 'viewer-delete-btn-not-found';
       if (openedViewer || String(window.location.pathname || '').includes('/photo/')) {
-        exitPhotoViewToGrid();
-        await waitForCondition(() => !String(window.location.pathname || '').includes('/photo/'), {
-          timeoutMs: 2500,
-          pollMs: 60,
-        });
+        await exitViewerReliably();
       }
+      console.warn('[Keyboard Pro] Delete-Diagnose:', collectDeleteDiagnostics(photoId, pathAReason, pathBReason));
       return {
         ok: false,
         message: '⚠️ Löschbutton im geöffneten Foto nicht gefunden',
         tone: 'warning',
-        detail: 'viewer-delete-btn-not-found',
+        detail: `${pathAReason} / ${pathBReason}`,
       };
     }
 
     let delRes = await deletePhoto({
       autoConfirm: true,
       directBtnOverride: viewerTrashBtn,
+      allowShortcutTrigger: enteredPhotoRoute && !viewerTrashBtn,
+      photoId,
     });
 
     if (delRes.ok) {
       const verified = await waitForCondition(() => {
-        const undo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
-        if (undo && undo !== existingUndoBeforeB) return true;
+        if (hasNewUndoSnackbar(existingUndoBeforeB, existingUndoTextB)) return true;
         if (enteredPhotoRoute) {
           return !String(window.location.pathname || '').includes(photoId);
         }
         return !findGridTileLink(photoId);
-      }, { timeoutMs: 2500, pollMs: 60 });
+      }, { timeoutMs: 3000, pollMs: 60 });
 
       if (!verified) {
+        pathBReason = 'postcheck-not-deleted';
         delRes = {
           ok: false,
           message: '⚠️ Foto wurde nicht gelöscht (Post-Check)',
           tone: 'warning',
-          detail: 'postcheck-not-deleted',
+          detail: `${pathAReason} / ${pathBReason}`,
         };
       } else {
         delRes = {
           ok: true,
           message: '🗑 In Papierkorb verschoben',
           tone: 'success',
-          detail: 'viewer-verified',
+          detail: viewerTrashBtn ? 'viewer-verified' : 'viewer-shortcut-verified',
         };
       }
+    } else {
+      pathBReason = delRes.detail || 'viewer-delete-failed';
+      delRes = {
+        ...delRes,
+        detail: `${pathAReason} / ${pathBReason}`,
+      };
+    }
+
+    if (!delRes.ok) {
+      console.warn('[Keyboard Pro] Delete-Diagnose:', collectDeleteDiagnostics(photoId, pathAReason, pathBReason));
     }
 
     // Immer sauber zurück ins Raster wechseln und auf die Rückkehr warten
-    exitPhotoViewToGrid();
-    if (String(window.location.pathname || '').includes('/photo/')) {
-      await waitForCondition(() => !String(window.location.pathname || '').includes('/photo/'), {
-        timeoutMs: 2500,
-        pollMs: 60,
-      });
-    }
+    await exitViewerReliably();
     await new Promise((r) => setTimeout(r, 150));
 
     return delRes;

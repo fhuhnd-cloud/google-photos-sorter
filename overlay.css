@@ -700,9 +700,24 @@
   transition: width 160ms ease;
 }
 
+#gpkp-dup-dialog[data-instant-close],
+#gpkp-dup-dialog[data-instant-close]::backdrop {
+  transition-duration: 0ms !important;
+}
+
 .gpkp-dup-status {
   font-size: 12px;
   color: #a6a6b4;
+}
+
+.gpkp-dup-status[data-tone="warning"] {
+  color: #fcd34d;
+  font-weight: 600;
+}
+
+.gpkp-dup-status[data-tone="success"] {
+  color: #6ee7b7;
+  font-weight: 600;
 }
 
 .gpkp-dup-notice {
@@ -771,6 +786,10 @@
   font-size: 12px;
 }
 
+.gpkp-dup-group-confirm {
+  margin-top: 2px;
+}
+
 .gpkp-dup-body {
   flex: 1 1 auto;
   min-height: 180px;
@@ -808,6 +827,25 @@
   gap: 8px;
   font-size: 12px;
   color: #d6d6e0;
+}
+
+.gpkp-dup-group-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.gpkp-dup-group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gpkp-dup-group-actions .gpkp-dup-btn {
+  padding: 4px 9px;
+  font-size: 11px;
 }
 
 .gpkp-dup-grid {

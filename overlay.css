@@ -970,6 +970,44 @@
   overflow-wrap: anywhere;
 }
 
+.gpkp-dup-file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.gpkp-dup-file-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #d6d6e2;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.gpkp-dup-file-chip[data-kind="type"] {
+  border-color: rgba(79, 140, 255, 0.42);
+  background: rgba(79, 140, 255, 0.16);
+  color: #b8d4ff;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.gpkp-dup-file-loading,
+.gpkp-dup-file-na {
+  color: #8f8fa0;
+  font-size: 10.5px;
+}
+
 .gpkp-dup-card-actions {
   display: flex;
   flex-wrap: wrap;

@@ -808,6 +808,7 @@
             timestampMs: ts.timestampMs !== null ? ts.timestampMs : (prev.timestampMs ?? null),
             displayDate: ts.timestampMs !== null ? ts.display : (prev.displayDate || ts.display),
             dateSource: ts.timestampMs !== null ? ts.source : (prev.dateSource || ts.source),
+            fileMeta: prev.fileMeta || null,
             fingerprint: {
               ...prev.fingerprint,
               rgb16: toUint8Rgb(prev.fingerprint.rgb16),

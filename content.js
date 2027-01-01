@@ -51,6 +51,7 @@
     deleting: false,
     abortController: null,
     actionAbortController: null,
+    metaAbortController: null,
     activeTab: 'exact', // 'exact' | 'similar'
     sensitivity: 'normal',
     scanMode: 'autoscroll',
@@ -61,6 +62,8 @@
     cacheLoadedScope: '',
     manualKeepIds: new Set(),
     selectedPhotoIds: new Set(),
+    failedMetaIds: new Set(),
+    metaSaveTimer: null,
     confirmBatch: false,
     confirmGroupId: null,
     confirmSelectedDelete: false,
@@ -957,6 +960,7 @@
     });
     dlg.addEventListener('close', () => {
       dlg.returnValue = '';
+      cancelMetadataEnrichment();
       dupState.confirmBatch = false;
       dupState.confirmGroupId = null;
       dupState.confirmSelectedDelete = false;
@@ -1109,6 +1113,16 @@
         timestampMs: item.timestampMs ?? null,
         displayDate: item.displayDate || '',
         dateSource: item.dateSource || '',
+        fileMeta: item.fileMeta
+          ? {
+              origWidth: item.fileMeta.origWidth ?? null,
+              origHeight: item.fileMeta.origHeight ?? null,
+              fileType: item.fileMeta.fileType || '',
+              sizeBytes: item.fileMeta.sizeBytes ?? null,
+              fileName: item.fileMeta.fileName || '',
+              source: item.fileMeta.source || '',
+            }
+          : null,
         fingerprint: {
           ok: fp.ok !== false,
           aspect: fp.aspect || 1,
@@ -1140,6 +1154,7 @@
       out.push({
         ...item,
         scrollRatio: item.scrollRatio ?? null,
+        fileMeta: item.fileMeta || null,
         fingerprint: {
           ...fp,
           rgb16: rgb,
@@ -1536,6 +1551,292 @@
     }
   }
 
+  function hasDisplayableFileMeta(meta) {
+    return Boolean(
+      meta &&
+        ((meta.origWidth > 0 && meta.origHeight > 0) ||
+          meta.fileType ||
+          (Number.isFinite(meta.sizeBytes) && meta.sizeBytes > 0))
+    );
+  }
+
+  function formatFileSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    if (bytes < 1024 * 1024) {
+      return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0).replace('.', ',')} KB`;
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      const mb = bytes / (1024 * 1024);
+      return `${mb.toFixed(mb < 10 ? 2 : 1).replace('.', ',')} MB`;
+    }
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2).replace('.', ',')} GB`;
+  }
+
+  function formatResolution(w, h) {
+    if (!w || !h || w <= 0 || h <= 0) return '';
+    return `${Math.round(w)}×${Math.round(h)} px`;
+  }
+
+  function populateFileMetaElement(el, fileMeta, state) {
+    if (!el) return;
+    el.textContent = '';
+    el.dataset.metaState = state;
+
+    if (state === 'loading') {
+      const span = document.createElement('span');
+      span.className = 'gpkp-dup-file-loading';
+      span.textContent = 'Lade Details…';
+      el.appendChild(span);
+      el.removeAttribute('title');
+      return;
+    }
+
+    if (state !== 'ready' || !hasDisplayableFileMeta(fileMeta)) {
+      const span = document.createElement('span');
+      span.className = 'gpkp-dup-file-na';
+      span.textContent = 'Details n. v.';
+      el.appendChild(span);
+      el.removeAttribute('title');
+      return;
+    }
+
+    const resText = formatResolution(fileMeta.origWidth, fileMeta.origHeight);
+    if (resText) {
+      const chip = document.createElement('span');
+      chip.className = 'gpkp-dup-file-chip';
+      chip.dataset.kind = 'res';
+      chip.textContent = resText;
+      el.appendChild(chip);
+    }
+
+    if (fileMeta.fileType) {
+      const chip = document.createElement('span');
+      chip.className = 'gpkp-dup-file-chip';
+      chip.dataset.kind = 'type';
+      chip.textContent = String(fileMeta.fileType).toUpperCase();
+      el.appendChild(chip);
+    }
+
+    const sizeText = formatFileSize(fileMeta.sizeBytes);
+    if (sizeText) {
+      const chip = document.createElement('span');
+      chip.className = 'gpkp-dup-file-chip';
+      chip.dataset.kind = 'size';
+      chip.textContent = sizeText;
+      el.appendChild(chip);
+    }
+
+    const titleParts = [];
+    if (fileMeta.fileName) titleParts.push(fileMeta.fileName);
+    if (fileMeta.origWidth > 0 && fileMeta.origHeight > 0) {
+      const mp = (fileMeta.origWidth * fileMeta.origHeight) / 1e6;
+      titleParts.push(`${mp.toFixed(1).replace('.', ',')} MP`);
+    }
+    if (titleParts.length > 0) {
+      el.setAttribute('title', titleParts.join(' · '));
+    } else {
+      el.removeAttribute('title');
+    }
+  }
+
+  function normalizeFallbackExt(extRaw) {
+    const ext = String(extRaw || '').toLowerCase();
+    if (ext === 'jpeg' || ext === 'jpe') return 'JPG';
+    if (ext === 'heif') return 'HEIC';
+    if (ext === 'tif') return 'TIFF';
+    return ext.toUpperCase();
+  }
+
+  async function fetchPhotoPageMetaFallback(href, signal) {
+    if (typeof fetch !== 'function' || !window.location?.origin || !href) return null;
+    let url = null;
+    try {
+      url = new URL(href, window.location.origin);
+    } catch (_) {
+      return null;
+    }
+    if (url.origin !== window.location.origin || !url.pathname.includes('/photo/')) {
+      return null;
+    }
+
+    try {
+      const response = await fetch(url.toString(), { credentials: 'include', signal });
+      if (!response?.ok) return null;
+      const html = await response.text();
+      if (!html) return null;
+
+      let bestW = null;
+      let bestH = null;
+      let bestArea = 0;
+      const dimRe = /\["https:\/\/[^"]*(?:googleusercontent|usercontent\.google|ggpht)\.com[^"]*",\s*(\d{2,5})\s*,\s*(\d{2,5})\b/g;
+      let m;
+      while ((m = dimRe.exec(html)) !== null) {
+        const w = parseInt(m[1], 10);
+        const h = parseInt(m[2], 10);
+        if (w >= 16 && w <= 50000 && h >= 16 && h <= 50000 && w * h > bestArea) {
+          bestW = w;
+          bestH = h;
+          bestArea = w * h;
+        }
+      }
+
+      let fileName = '';
+      let fileType = '';
+      const fileRe = /"([^"\\/]{1,140}\.(jpe?g|png|heic|heif|webp|gif|dng|raw|cr2|nef|arw|bmp|tiff?|avif|mp4|mov|mkv|m4v|avi|3gp))"/i;
+      const fileMatch = html.match(fileRe);
+      if (fileMatch) {
+        fileName = fileMatch[1];
+        fileType = normalizeFallbackExt(fileMatch[2]);
+      }
+
+      if ((bestW && bestH) || fileType || fileName) {
+        return {
+          origWidth: bestW,
+          origHeight: bestH,
+          fileType,
+          fileName,
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function cancelMetadataEnrichment() {
+    if (dupState.metaAbortController) {
+      dupState.metaAbortController.abort();
+      dupState.metaAbortController = null;
+    }
+  }
+
+  function applyFileMetaToState(photoId, meta) {
+    for (const item of dupState.hashedItems) {
+      if (item?.photoId === photoId) {
+        item.fileMeta = meta;
+      }
+    }
+    if (dupState.results) {
+      for (const group of [...(dupState.results.exactGroups || []), ...(dupState.results.similarGroups || [])]) {
+        for (const item of group.items || []) {
+          if (item?.photoId === photoId) {
+            item.fileMeta = meta;
+          }
+        }
+      }
+    }
+  }
+
+  function scheduleMetaCacheSave() {
+    if (!(dupState.scannedAt > 0 || dupState.hashedItems.length > 0)) return;
+    if (dupState.metaSaveTimer) clearTimeout(dupState.metaSaveTimer);
+    dupState.metaSaveTimer = setTimeout(() => {
+      dupState.metaSaveTimer = null;
+      saveDupScanCache();
+    }, 1200);
+  }
+
+  function updateFileMetaNodesInPlace(photoId, meta, state) {
+    const body = dupElements?.body;
+    if (!body) return;
+    const nodes = body.querySelectorAll('.gpkp-dup-file-meta[data-photo-id]');
+    for (const node of nodes) {
+      if (node.dataset.photoId === photoId) {
+        populateFileMetaElement(node, meta, state);
+      }
+    }
+  }
+
+  async function enrichVisibleCardMetadata(items) {
+    const unique = [];
+    const seen = new Set();
+    for (const item of items || []) {
+      if (!item?.photoId || seen.has(item.photoId)) continue;
+      if (hasDisplayableFileMeta(item.fileMeta) || dupState.failedMetaIds.has(item.photoId)) continue;
+      seen.add(item.photoId);
+      unique.push(item);
+    }
+    if (unique.length === 0) return;
+
+    const ac = new AbortController();
+    dupState.metaAbortController = ac;
+    let cursor = 0;
+
+    const runWorker = async () => {
+      while (!ac.signal.aborted) {
+        const idx = cursor++;
+        if (idx >= unique.length) return;
+        const item = unique[idx];
+
+        let origWidth = null;
+        let origHeight = null;
+        let fileType = '';
+        let sizeBytes = null;
+        let fileName = '';
+        let source = '';
+
+        try {
+          if (item.thumbUrl && typeof chrome?.runtime?.sendMessage === 'function') {
+            const res = await chrome.runtime.sendMessage({
+              type: 'GPKP_INSPECT_IMAGE',
+              url: item.thumbUrl,
+            });
+            if (ac.signal.aborted) return;
+            if (res?.ok) {
+              if (res.origWidth > 0 && res.origHeight > 0) {
+                origWidth = res.origWidth;
+                origHeight = res.origHeight;
+              }
+              if (res.fileType) fileType = String(res.fileType).toUpperCase();
+              if (Number.isFinite(res.sizeBytes) && res.sizeBytes > 0) sizeBytes = res.sizeBytes;
+              if (res.fileName) fileName = String(res.fileName);
+              source = res.source || 'sw';
+            }
+          }
+        } catch (_) {
+          // Fallback auf Foto-Seite
+        }
+
+        if (ac.signal.aborted) return;
+
+        if (!origWidth || !origHeight || !fileType) {
+          const pageMeta = await fetchPhotoPageMetaFallback(item.href, ac.signal);
+          if (ac.signal.aborted) return;
+          if (pageMeta) {
+            if ((!origWidth || !origHeight) && pageMeta.origWidth > 0 && pageMeta.origHeight > 0) {
+              origWidth = pageMeta.origWidth;
+              origHeight = pageMeta.origHeight;
+            }
+            if (!fileType && pageMeta.fileType) fileType = pageMeta.fileType;
+            if (!fileName && pageMeta.fileName) fileName = pageMeta.fileName;
+            source = source ? `${source}+page` : 'page';
+          }
+        }
+
+        if (ac.signal.aborted) return;
+
+        const merged = { origWidth, origHeight, fileType, sizeBytes, fileName, source };
+        if (hasDisplayableFileMeta(merged)) {
+          applyFileMetaToState(item.photoId, merged);
+          updateFileMetaNodesInPlace(item.photoId, merged, 'ready');
+          scheduleMetaCacheSave();
+        } else {
+          dupState.failedMetaIds.add(item.photoId);
+          updateFileMetaNodesInPlace(item.photoId, null, 'unavailable');
+        }
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, unique.length) }, () => runWorker()));
+    } finally {
+      if (dupState.metaAbortController === ac) {
+        dupState.metaAbortController = null;
+      }
+    }
+  }
+
   /**
    * Löscht ausgewählte Duplikate sicher aus dem Google-Fotos-DOM:
    * Schließt das modale <dialog> SOFORT (ohne Exit-Transition) VOR den DOM-Klicks,
@@ -1544,6 +1845,7 @@
    */
   async function deletePhotosFromScanner(targets, labelPrefix = 'Lösche Duplikat') {
     if (dupState.deleting || !targets || targets.length === 0) return;
+    cancelMetadataEnrichment();
     dupState.deleting = true;
     dupState.confirmGroupId = null;
     dupState.confirmSelectedDelete = false;
@@ -1716,6 +2018,7 @@
       return;
     }
 
+    cancelMetadataEnrichment();
     dupState.deleting = true;
     dupState.confirmBatch = false;
     dupState.confirmGroupId = null;
@@ -1817,6 +2120,8 @@
 
   function renderDuplicateResults() {
     if (!dupElements) return;
+    cancelMetadataEnrichment();
+    const itemsToEnrich = [];
     const { tabExact, tabSimilar, batchBtn, confirmBar, confirmText, statusText, body, scanBtn, rescanBtn } = dupElements;
 
     if (dupState.scanning) {
@@ -2043,6 +2348,19 @@
         meta.textContent = item.displayDate || 'Zeitstempel unbekannt';
         card.appendChild(meta);
 
+        const fileMetaEl = document.createElement('div');
+        fileMetaEl.className = 'gpkp-dup-file-meta';
+        fileMetaEl.dataset.photoId = item.photoId;
+        if (hasDisplayableFileMeta(item.fileMeta)) {
+          populateFileMetaElement(fileMetaEl, item.fileMeta, 'ready');
+        } else if (dupState.failedMetaIds.has(item.photoId)) {
+          populateFileMetaElement(fileMetaEl, null, 'unavailable');
+        } else {
+          populateFileMetaElement(fileMetaEl, null, 'loading');
+          itemsToEnrich.push(item);
+        }
+        card.appendChild(fileMetaEl);
+
         const acts = document.createElement('div');
         acts.className = 'gpkp-dup-card-actions';
 
@@ -2121,6 +2439,10 @@
     }
 
     syncSelectionUIInPlace();
+
+    if (itemsToEnrich.length > 0 && !dupState.scanning && dupDialogEl?.open) {
+      enrichVisibleCardMetadata(itemsToEnrich);
+    }
   }
 
   async function runDuplicateScan({ incremental = false } = {}) {
@@ -2146,6 +2468,8 @@
       dupState.selectedPhotoIds.clear();
     }
 
+    cancelMetadataEnrichment();
+    dupState.failedMetaIds.clear();
     dupState.abortController?.abort();
     const ac = new AbortController();
     dupState.abortController = ac;
@@ -2276,11 +2600,11 @@
       hudDialogEl.close();
     }
     syncDupViewNotice();
-    renderDuplicateResults();
     if (!dlg.open) {
       dlg.removeAttribute('data-closing');
       dlg.showModal();
     }
+    renderDuplicateResults();
 
     const scopeKey = getDupCacheScopeKey();
     if (!dupState.scanning && dupState.hashedItems.length === 0 && dupState.cacheLoadedScope !== scopeKey) {

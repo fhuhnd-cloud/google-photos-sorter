@@ -3717,21 +3717,73 @@
     }
   }
 
-  function getMountedGridTimestampRange() {
+  function getValidGridPhotoLinks(root = document) {
+    const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+    const raw = Array.from(scope.querySelectorAll('a[href*="/photo/"]'));
+    const filtered = raw.filter(
+      (tile) =>
+        !isExtensionElement(tile) &&
+        !isNavElement(tile) &&
+        !tile.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') &&
+        isElementUsable(tile, { ignoreViewport: true })
+    );
+    if (filtered.length > 0 || scope === document) return filtered;
+    return Array.from(document.querySelectorAll('a[href*="/photo/"]')).filter(
+      (tile) =>
+        !isExtensionElement(tile) &&
+        !isNavElement(tile) &&
+        !tile.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') &&
+        isElementUsable(tile, { ignoreViewport: true })
+    );
+  }
+
+  function getMountedGridSignature(sc = null) {
+    const links = getValidGridPhotoLinks(sc || document);
+    if (links.length === 0) return '0';
+    const firstId = extractPhotoIdFromUrl(String(links[0].getAttribute('href') || '')) || '';
+    const midId =
+      extractPhotoIdFromUrl(String(links[Math.floor(links.length / 2)].getAttribute('href') || '')) || '';
+    const lastId = extractPhotoIdFromUrl(String(links[links.length - 1].getAttribute('href') || '')) || '';
+    return `${links.length}:${firstId}:${midId}:${lastId}`;
+  }
+
+  function hasAnyMountedTarget(remainingMap) {
+    if (!remainingMap || remainingMap.size === 0) return false;
+    const links = Array.from(document.querySelectorAll('a[href*="/photo/"]'));
+    for (const tile of links) {
+      if (isExtensionElement(tile) || tile.closest('[role="dialog"], [role="menu"]')) continue;
+      const photoId = extractPhotoIdFromUrl(String(tile.getAttribute('href') || ''));
+      if (photoId && remainingMap.has(photoId)) return true;
+    }
+    return false;
+  }
+
+  function getMountedGridTimestampRange(sc = null) {
     const parser = globalThis.GPKPDuplicates?.parseGooglePhotosTimestamp;
     if (typeof parser !== 'function') return null;
 
-    const links = Array.from(document.querySelectorAll('a[href*="/photo/"]'));
-    let minTs = Infinity;
-    let maxTs = -Infinity;
-    let count = 0;
+    const validLinks = getValidGridPhotoLinks(sc || document);
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
 
-    for (const tile of links) {
-      if (count >= 40) break;
-      if (isExtensionElement(tile) || isNavElement(tile)) continue;
-      if (tile.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
-      if (!isElementUsable(tile, { ignoreViewport: true })) continue;
+    let vpMinTs = Infinity;
+    let vpMaxTs = -Infinity;
+    let vpCount = 0;
+    let allMinTs = Infinity;
+    let allMaxTs = -Infinity;
+    let allCount = 0;
 
+    const maxSamples = 36;
+    const sampleIndices = new Set();
+    if (validLinks.length <= maxSamples) {
+      for (let i = 0; i < validLinks.length; i++) sampleIndices.add(i);
+    } else {
+      for (let i = 0; i < maxSamples; i++) {
+        sampleIndices.add(Math.round((i * (validLinks.length - 1)) / (maxSamples - 1)));
+      }
+    }
+
+    for (const idx of sampleIndices) {
+      const tile = validLinks[idx];
       const ariaLabel =
         tile.getAttribute('aria-label') ||
         tile.querySelector('img')?.getAttribute('aria-label') ||
@@ -3739,78 +3791,411 @@
         '';
       const sectionDate = findNearestSectionDate(tile);
       const parsed = parser(ariaLabel, sectionDate);
-      if (parsed?.timestampMs !== null && parsed?.timestampMs !== undefined) {
-        if (parsed.timestampMs < minTs) minTs = parsed.timestampMs;
-        if (parsed.timestampMs > maxTs) maxTs = parsed.timestampMs;
-        count++;
+      const ts = parsed?.timestampMs;
+      if (ts === null || ts === undefined || !Number.isFinite(ts)) continue;
+
+      if (ts < allMinTs) allMinTs = ts;
+      if (ts > allMaxTs) allMaxTs = ts;
+      allCount++;
+
+      const r = tile.getBoundingClientRect?.();
+      if (r && r.width > 0 && r.height > 0 && r.bottom >= -150 && r.top <= vh + 150) {
+        if (ts < vpMinTs) vpMinTs = ts;
+        if (ts > vpMaxTs) vpMaxTs = ts;
+        vpCount++;
       }
     }
 
-    return count > 0 ? { minTs, maxTs, count } : null;
+    if (vpCount >= 1) {
+      return { minTs: vpMinTs, maxTs: vpMaxTs, count: vpCount };
+    }
+    if (allCount >= 1) {
+      return { minTs: allMinTs, maxTs: allMaxTs, count: allCount };
+    }
+
+    const headingScope = sc && typeof sc.querySelectorAll === 'function' ? sc : document;
+    const headings = Array.from(headingScope.querySelectorAll('h1, h2, h3, [role="heading"]'));
+    for (const h of headings) {
+      if (isExtensionElement(h) || isNavElement(h)) continue;
+      if (h.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
+      const text = (h.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      const parsed = parser(text, '');
+      const ts = parsed?.timestampMs;
+      if (ts !== null && ts !== undefined && Number.isFinite(ts)) {
+        if (ts < allMinTs) allMinTs = ts;
+        if (ts > allMaxTs) allMaxTs = ts;
+        allCount++;
+      }
+    }
+
+    return allCount > 0 ? { minTs: allMinTs, maxTs: allMaxTs, count: allCount } : null;
+  }
+
+  async function waitForGridViewportAt(
+    sc,
+    targetTop,
+    targetPhotoId,
+    prevSig,
+    { timeoutMs = 900, signal } = {}
+  ) {
+    const startAt = Date.now();
+    scrollContainerTo(sc, targetTop);
+
+    const settled = await waitForCondition(
+      () => {
+        if (targetPhotoId) {
+          const hit = findGridTileLink(targetPhotoId);
+          if (hit) return { hit, range: getMountedGridTimestampRange(sc) };
+        }
+        const sig = getMountedGridSignature(sc);
+        const range = getMountedGridTimestampRange(sc);
+        if (range && (sig !== prevSig || Date.now() - startAt >= 160)) {
+          return { hit: null, range };
+        }
+        return null;
+      },
+      { timeoutMs, pollMs: 35, signal }
+    );
+
+    if (settled) return settled;
+
+    if (!signal?.aborted) {
+      const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+      const nudgeTop = Math.max(0, Math.min(maxTop, targetTop + 40));
+      scrollContainerTo(sc, nudgeTop);
+      await delayWithAbort(180, signal);
+    }
+    return {
+      hit: targetPhotoId ? findGridTileLink(targetPhotoId) : null,
+      range: getMountedGridTimestampRange(sc),
+    };
+  }
+
+  function createTimelineTracker(stepPx) {
+    const mergeTol = Math.max(80, stepPx * 0.25);
+    const minPairSep = Math.max(200, stepPx * 0.5);
+    const samples = [];
+    let descVotes = 0;
+    let ascVotes = 0;
+    let sortOrder = 'desc';
+
+    const recomputeSortOrder = () => {
+      descVotes = 0;
+      ascVotes = 0;
+      for (let i = 0; i < samples.length; i++) {
+        for (let j = i + 1; j < samples.length; j++) {
+          const a = samples[i];
+          const b = samples[j];
+          if (b.top - a.top < minPairSep) continue;
+          if (a.minTs > b.maxTs) descVotes++;
+          else if (b.minTs > a.maxTs) ascVotes++;
+        }
+      }
+      if (descVotes >= 2 && ascVotes >= 2) {
+        sortOrder = 'unsorted';
+      } else if (ascVotes > descVotes) {
+        sortOrder = 'asc';
+      } else if (descVotes > ascVotes) {
+        sortOrder = 'desc';
+      }
+    };
+
+    const record = (top, range) => {
+      if (!range || !Number.isFinite(top) || !Number.isFinite(range.minTs) || !Number.isFinite(range.maxTs)) {
+        return;
+      }
+      const existing = samples.find((s) => Math.abs(s.top - top) <= mergeTol);
+      if (existing) {
+        existing.top = top;
+        existing.minTs = range.minTs;
+        existing.maxTs = range.maxTs;
+      } else {
+        samples.push({ top, minTs: range.minTs, maxTs: range.maxTs });
+        samples.sort((a, b) => a.top - b.top);
+      }
+      recomputeSortOrder();
+    };
+
+    const clear = () => {
+      samples.length = 0;
+      descVotes = 0;
+      ascVotes = 0;
+    };
+
+    const getTargetWindow = (target) => {
+      const ts = target.timestampMs;
+      const maxMs = target.dateSource === 'section' ? ts + 24 * 3600 * 1000 - 1 : ts;
+      return { minMs: ts, maxMs };
+    };
+
+    const compareRangeToTarget = (range, win) => {
+      if (range.minTs <= win.maxMs && range.maxTs >= win.minMs) return 'match';
+      if (sortOrder === 'asc') {
+        return win.maxMs < range.minTs ? 'go-up' : 'go-down';
+      }
+      return win.minMs > range.maxTs ? 'go-up' : 'go-down';
+    };
+
+    const computeBounds = (win, maxTop) => {
+      let lo = 0;
+      let hi = maxTop;
+      let exactMatchTop = null;
+      let loSample = null;
+      let hiSample = null;
+
+      if (sortOrder === 'unsorted' || samples.length === 0) {
+        return { lo, hi, exactMatchTop, loSample, hiSample };
+      }
+
+      for (const s of samples) {
+        const cmp = compareRangeToTarget(s, win);
+        if (cmp === 'match') {
+          if (exactMatchTop === null) exactMatchTop = s.top;
+        } else if (cmp === 'go-down') {
+          if (s.top >= lo) {
+            lo = s.top;
+            loSample = s;
+          }
+        } else if (cmp === 'go-up') {
+          if (s.top <= hi) {
+            hi = s.top;
+            hiSample = s;
+          }
+        }
+      }
+
+      if (lo > hi) {
+        lo = 0;
+        hi = maxTop;
+        loSample = null;
+        hiSample = null;
+      }
+
+      return { lo, hi, exactMatchTop, loSample, hiSample };
+    };
+
+    const interpolateProbe = (lo, hi, loSample, hiSample, win) => {
+      if (!loSample || !hiSample || hi <= lo) {
+        return Math.round((lo + hi) / 2);
+      }
+      const tTarget = (win.minMs + win.maxMs) / 2;
+      const tLo = (loSample.minTs + loSample.maxTs) / 2;
+      const tHi = (hiSample.minTs + hiSample.maxTs) / 2;
+      const denom = tHi - tLo;
+      if (Math.abs(denom) < 1) {
+        return Math.round((lo + hi) / 2);
+      }
+      const rawFrac = (tTarget - tLo) / denom;
+      const frac = Math.min(0.88, Math.max(0.12, rawFrac));
+      return Math.round(lo + frac * (hi - lo));
+    };
+
+    return {
+      samples,
+      get sortOrder() {
+        return sortOrder;
+      },
+      get hasOrderEvidence() {
+        return descVotes > 0 || ascVotes > 0;
+      },
+      record,
+      clear,
+      getTargetWindow,
+      compareRangeToTarget,
+      computeBounds,
+      interpolateProbe,
+    };
+  }
+
+  async function seekGridByTimestamp(sc, target, { tracker = null, onLanded = null, signal } = {}) {
+    if (!sc || !target || !Number.isFinite(target.timestampMs)) return null;
+    const immediateHit = findGridTileLink(target.photoId);
+    if (immediateHit) return immediateHit;
+
+    const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+    if (maxTop <= 0) return findGridTileLink(target.photoId);
+
+    const stepPx = Math.max(400, Math.round((sc.clientHeight || window.innerHeight || 800) * 0.8));
+    const activeTracker = tracker || createTimelineTracker(stepPx);
+    const win = activeTracker.getTargetWindow(target);
+
+    if (activeTracker.samples.length === 0) {
+      const initialRange = getMountedGridTimestampRange(sc);
+      if (initialRange) activeTracker.record(sc.scrollTop || 0, initialRange);
+    }
+
+    const probeAndCheck = async (rawTop) => {
+      const probeTop = Math.min(maxTop, Math.max(0, Math.round(rawTop)));
+      const prevSig = getMountedGridSignature(sc);
+      const { hit, range } = await waitForGridViewportAt(sc, probeTop, target.photoId, prevSig, {
+        timeoutMs: 900,
+        signal,
+      });
+      if (range) activeTracker.record(probeTop, range);
+      const harvested = onLanded && !signal?.aborted ? Boolean(await onLanded(probeTop, range)) : false;
+      return { found: Boolean(hit || harvested), hit, range, top: probeTop };
+    };
+
+    const scanLocalDateWindow = async (centerTop) => {
+      const bufferMs = 3600 * 1000;
+      const isPastInDir = (range, dir) => {
+        if (!range) return false;
+        const movingToNewer = activeTracker.sortOrder === 'asc' ? dir > 0 : dir < 0;
+        if (movingToNewer) return range.minTs > win.maxMs + bufferMs;
+        return range.maxTs < win.minMs - bufferMs;
+      };
+
+      for (const dir of [-1, 1]) {
+        let hitBoundary = false;
+        for (let k = 1; k <= 10 && !signal?.aborted; k++) {
+          const desired = centerTop + dir * k * stepPx;
+          const clamped = Math.min(maxTop, Math.max(0, Math.round(desired)));
+          if (hitBoundary && (clamped === 0 || clamped === maxTop)) break;
+          if (clamped === 0 || clamped === maxTop) hitBoundary = true;
+          if (clamped === Math.round(centerTop)) continue;
+
+          const res = await probeAndCheck(clamped);
+          if (res.found) return res.hit || findGridTileLink(target.photoId);
+          if (isPastInDir(res.range, dir)) break;
+        }
+      }
+      return null;
+    };
+
+    let bounds = activeTracker.computeBounds(win, maxTop);
+    let { lo, hi, loSample, hiSample } = bounds;
+
+    // 1. Bereits kalibriertes exaktes Datumsfenster direkt prüfen
+    if (bounds.exactMatchTop !== null) {
+      if (Math.abs((sc.scrollTop || 0) - bounds.exactMatchTop) > 5) {
+        const res = await probeAndCheck(bounds.exactMatchTop);
+        if (res.found) return res.hit || findGridTileLink(target.photoId);
+      }
+      const localHit = await scanLocalDateWindow(bounds.exactMatchTop);
+      return localHit || findGridTileLink(target.photoId);
+    }
+
+    // 2. Einmaliger Hint-Sprung über scrollRatio / scrollTop, falls innerhalb von [lo, hi]
+    const hintTop =
+      Number.isFinite(target.scrollRatio) && maxTop > 0
+        ? Math.round(target.scrollRatio * maxTop)
+        : Number.isFinite(target.scrollTop)
+          ? Math.round(target.scrollTop)
+          : null;
+    if (
+      hintTop !== null &&
+      hintTop >= lo &&
+      hintTop <= hi &&
+      Math.abs(hintTop - (sc.scrollTop || 0)) > stepPx * 0.4 &&
+      !signal?.aborted
+    ) {
+      const hintRes = await probeAndCheck(hintTop);
+      if (hintRes.found) return hintRes.hit || findGridTileLink(target.photoId);
+      bounds = activeTracker.computeBounds(win, maxTop);
+      ({ lo, hi, loSample, hiSample } = bounds);
+      if (bounds.exactMatchTop !== null) {
+        const localHit = await scanLocalDateWindow(bounds.exactMatchTop);
+        return localHit || findGridTileLink(target.photoId);
+      }
+    }
+
+    // 2b. Sortierreihenfolge erst mit zweitem Messpunkt bestätigen, bevor ein Rand-Treffer das Intervall schließt
+    if (
+      !activeTracker.hasOrderEvidence &&
+      hi - lo <= stepPx * 0.75 &&
+      maxTop > stepPx &&
+      !signal?.aborted
+    ) {
+      const refTop = activeTracker.samples[0]?.top ?? sc.scrollTop ?? 0;
+      const exploreTop =
+        refTop < maxTop * 0.4 ? Math.round(maxTop * 0.5) : Math.round(maxTop * 0.25);
+      const exploreRes = await probeAndCheck(exploreTop);
+      if (exploreRes.found) return exploreRes.hit || findGridTileLink(target.photoId);
+      bounds = activeTracker.computeBounds(win, maxTop);
+      ({ lo, hi, loSample, hiSample } = bounds);
+      if (bounds.exactMatchTop !== null) {
+        const localHit = await scanLocalDateWindow(bounds.exactMatchTop);
+        return localHit || findGridTileLink(target.photoId);
+      }
+    }
+
+    // 3. Interpolierte Binärsuche mit automatischer Anpassung bei Sortierungswechsel
+    let emptyRetries = 0;
+    const probedTops = new Set();
+    for (
+      let iter = 0;
+      iter < 14 && !signal?.aborted && hi - lo > stepPx * 0.75 && activeTracker.sortOrder !== 'unsorted';
+      iter++
+    ) {
+      const prevOrder = activeTracker.sortOrder;
+      let probeTop =
+        iter % 3 !== 2
+          ? activeTracker.interpolateProbe(lo, hi, loSample, hiSample, win)
+          : Math.round((lo + hi) / 2);
+
+      if (probedTops.has(probeTop)) {
+        probeTop = Math.round((lo + hi) / 2);
+      }
+      if (probeTop <= lo) probeTop = Math.min(hi, Math.round((lo + hi) / 2));
+      if (probeTop >= hi) probeTop = Math.max(lo, Math.round((lo + hi) / 2));
+      probedTops.add(probeTop);
+
+      const res = await probeAndCheck(probeTop);
+      if (res.found) return res.hit || findGridTileLink(target.photoId);
+
+      if (!res.range) {
+        emptyRetries++;
+        if (emptyRetries >= 3) break;
+        continue;
+      }
+
+      if (activeTracker.sortOrder !== prevOrder) {
+        bounds = activeTracker.computeBounds(win, maxTop);
+        ({ lo, hi, loSample, hiSample } = bounds);
+        if (bounds.exactMatchTop !== null) {
+          const localHit = await scanLocalDateWindow(bounds.exactMatchTop);
+          return localHit || findGridTileLink(target.photoId);
+        }
+        continue;
+      }
+
+      const cmp = activeTracker.compareRangeToTarget(res.range, win);
+      if (cmp === 'match') {
+        const localHit = await scanLocalDateWindow(res.top);
+        return localHit || findGridTileLink(target.photoId);
+      }
+      if (cmp === 'go-down') {
+        lo = res.top;
+        loSample = { top: res.top, minTs: res.range.minTs, maxTs: res.range.maxTs };
+      } else {
+        hi = res.top;
+        hiSample = { top: res.top, minTs: res.range.minTs, maxTs: res.range.maxTs };
+      }
+    }
+
+    // 4. Nach Konvergenz exakt um den Mittelpunkt innerhalb des Datumsfensters scannen
+    if (!signal?.aborted && activeTracker.sortOrder !== 'unsorted') {
+      const mid = Math.round((lo + hi) / 2);
+      if (Math.abs((sc.scrollTop || 0) - mid) > 5) {
+        const midRes = await probeAndCheck(mid);
+        if (midRes.found) return midRes.hit || findGridTileLink(target.photoId);
+      }
+      const localHit = await scanLocalDateWindow(mid);
+      if (localHit) return localHit;
+    }
+
+    return findGridTileLink(target.photoId);
   }
 
   async function binarySearchGridByTimestamp(sc, photoId, targetTimestampMs, { signal } = {}) {
-    if (!sc || targetTimestampMs === null || targetTimestampMs === undefined) return null;
-    const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
-    if (maxTop <= 0) return findGridTileLink(photoId);
-
-    const stepPx = Math.max(400, Math.round((sc.clientHeight || window.innerHeight || 800) * 0.8));
-    let lo = 0;
-    let hi = maxTop;
-
-    for (let iter = 0; iter < 12 && !signal?.aborted && hi - lo > stepPx * 0.75; iter++) {
-      const mid = Math.round((lo + hi) / 2);
-      scrollContainerTo(sc, mid);
-      const hit = await waitForCondition(() => findGridTileLink(photoId), {
-        timeoutMs: 550,
-        pollMs: 50,
-        signal,
-      });
-      if (hit) return hit;
-
-      const range = getMountedGridTimestampRange();
-      if (!range) break;
-
-      // Google Fotos sortiert absteigend: oben = neuer (größerer Zeitstempel), unten = älter
-      if (targetTimestampMs > range.maxTs) {
-        hi = mid;
-      } else if (targetTimestampMs < range.minTs) {
-        lo = mid;
-      } else {
-        const probeDeltas = [-stepPx, stepPx, -stepPx * 2, stepPx * 2, -stepPx * 3, stepPx * 3];
-        for (const d of probeDeltas) {
-          if (signal?.aborted) break;
-          const top = Math.min(maxTop, Math.max(0, mid + d));
-          scrollContainerTo(sc, top);
-          const nearHit = await waitForCondition(() => findGridTileLink(photoId), {
-            timeoutMs: 450,
-            pollMs: 50,
-            signal,
-          });
-          if (nearHit) return nearHit;
-        }
-        break;
-      }
-    }
-
-    for (const edge of [lo, hi]) {
-      if (signal?.aborted) break;
-      scrollContainerTo(sc, Math.min(maxTop, Math.max(0, edge)));
-      const edgeHit = await waitForCondition(() => findGridTileLink(photoId), {
-        timeoutMs: 450,
-        pollMs: 50,
-        signal,
-      });
-      if (edgeHit) return edgeHit;
-    }
-
-    return null;
+    return seekGridByTimestamp(sc, { photoId, timestampMs: targetTimestampMs }, { signal });
   }
 
   async function findGridTileWithScroll(
     photoId,
     scrollTop,
-    { scrollRatio = null, timestampMs = null, scrollContainer = null, signal } = {}
+    { scrollRatio = null, timestampMs = null, dateSource = '', scrollContainer = null, tracker = null, signal } = {}
   ) {
     let tile = findGridTileLink(photoId);
     if (!tile && !signal?.aborted) {
@@ -3822,42 +4207,46 @@
           : findGridScrollContainer();
       const maxTop = sc ? Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0)) : 0;
 
-      const anchors = [];
-      if (scrollTop !== null && scrollTop !== undefined && Number.isFinite(scrollTop)) {
-        anchors.push(scrollTop);
-      }
-      if (scrollRatio !== null && scrollRatio !== undefined && Number.isFinite(scrollRatio) && maxTop > 0) {
-        anchors.push(Math.round(scrollRatio * maxTop));
-      }
-
-      if (anchors.length > 0 && sc) {
-        const offsets = [];
-        const seenOffsets = new Set();
-        const addOffset = (val) => {
-          const clamped = maxTop > 0 ? Math.min(maxTop, Math.max(0, Math.round(val))) : Math.max(0, Math.round(val));
-          if (!seenOffsets.has(clamped)) {
-            seenOffsets.add(clamped);
-            offsets.push(clamped);
-          }
-        };
-
-        for (const a of anchors) addOffset(a);
-        const deltas = [-450, 450, -1000, 1000, -2000, 2000];
-        for (const d of deltas) addOffset(anchors[0] + d);
-
-        for (let idx = 0; idx < offsets.length && !signal?.aborted; idx++) {
-          scrollContainerTo(sc, offsets[idx]);
-          tile = await waitForCondition(() => findGridTileLink(photoId), {
-            timeoutMs: idx === 0 ? 900 : 500,
-            pollMs: 60,
-            signal,
-          });
-          if (tile) break;
+      if (Number.isFinite(timestampMs) && sc) {
+        tile = await seekGridByTimestamp(
+          sc,
+          { photoId, timestampMs, dateSource, scrollTop, scrollRatio },
+          { tracker, signal }
+        );
+      } else {
+        const anchors = [];
+        if (scrollTop !== null && scrollTop !== undefined && Number.isFinite(scrollTop)) {
+          anchors.push(scrollTop);
         }
-      }
+        if (scrollRatio !== null && scrollRatio !== undefined && Number.isFinite(scrollRatio) && maxTop > 0) {
+          anchors.push(Math.round(scrollRatio * maxTop));
+        }
 
-      if (!tile && timestampMs !== null && timestampMs !== undefined && !signal?.aborted) {
-        tile = await binarySearchGridByTimestamp(sc, photoId, timestampMs, { signal });
+        if (anchors.length > 0 && sc) {
+          const offsets = [];
+          const seenOffsets = new Set();
+          const addOffset = (val) => {
+            const clamped = maxTop > 0 ? Math.min(maxTop, Math.max(0, Math.round(val))) : Math.max(0, Math.round(val));
+            if (!seenOffsets.has(clamped)) {
+              seenOffsets.add(clamped);
+              offsets.push(clamped);
+            }
+          };
+
+          for (const a of anchors) addOffset(a);
+          const deltas = [-450, 450, -1000, 1000, -2000, 2000];
+          for (const d of deltas) addOffset(anchors[0] + d);
+
+          for (let idx = 0; idx < offsets.length && !signal?.aborted; idx++) {
+            scrollContainerTo(sc, offsets[idx]);
+            tile = await waitForCondition(() => findGridTileLink(photoId), {
+              timeoutMs: idx === 0 ? 900 : 500,
+              pollMs: 60,
+              signal,
+            });
+            if (tile) break;
+          }
+        }
       }
     }
 
@@ -4094,7 +4483,7 @@
    */
   async function deleteGridPhotoById(
     photoId,
-    { scrollTop = null, scrollRatio = null, timestampMs = null, autoConfirm = true, signal } = {}
+    { scrollTop = null, scrollRatio = null, timestampMs = null, dateSource = '', autoConfirm = true, signal } = {}
   ) {
     if (!photoId) {
       return { ok: false, message: '⚠️ Ungültige Foto-ID', tone: 'warning', detail: 'invalid-photo-id' };
@@ -4103,7 +4492,12 @@
     let pathAReason = '';
     let pathBReason = '';
 
-    let tile = await findGridTileWithScroll(photoId, scrollTop, { scrollRatio, timestampMs, signal });
+    let tile = await findGridTileWithScroll(photoId, scrollTop, {
+      scrollRatio,
+      timestampMs,
+      dateSource,
+      signal,
+    });
     if (!tile) {
       pathAReason = 'tile-not-found';
       console.warn('[Keyboard Pro] Delete-Diagnose:', collectDeleteDiagnostics(photoId, pathAReason, ''));
@@ -4392,17 +4786,29 @@
   }
 
   /**
-   * Markiert alle Ziel-Fotos über 3 Phasen im Raster:
-   * 1) Sofort-Ernte aller bereits gemounteten Kacheln
-   * 2) Gezielte Sprünge (inkl. datumsgeführter Binärsuche) bei <= 12 offenen Zielen
-   * 3) Einmaliger Single-Pass-Sweep durch das Raster für weit verstreute Ziele
-   * Bei `onChunkFull` werden volle Chunks sofort geflusht und der Sweep läuft ab der Position weiter.
+   * Markiert alle Ziel-Fotos im Raster über gezielte Datums-Sprünge:
+   * 1) Sofort-Ernte aller bereits gemounteten Kacheln + Zeitachsen-Kalibrierung
+   * 2) Datumsgeführte Suche (interpolierte Binärsuche mit `createTimelineTracker`) für alle Ziele
+   *    mit bekanntem Zeitstempel — ohne Begrenzung und sortiert (älteste → neueste)
+   * 2b) Hinweis-Sprünge für kleine Mengen ohne Zeitstempel
+   * 3) Einmaliger Single-Pass-Sweep NUR bei undatierten Zielen oder unsortierter Ansicht
+   * Bei `onChunkFull` werden volle Chunks sofort geflusht.
    */
   async function runGridSelectionWorkflow(
     orderedTargets,
     { maxSelect = Infinity, maxChunkSize = 150, onChunkFull, onProgress, signal } = {}
   ) {
     const initialSc = findGridScrollContainer();
+    const getActiveSc = () =>
+      initialSc && initialSc.isConnected && initialSc.scrollHeight > initialSc.clientHeight + 40
+        ? initialSc
+        : findGridScrollContainer();
+    const initialStepPx = Math.max(
+      400,
+      Math.round(((initialSc?.clientHeight || window.innerHeight || 800)) * 0.8)
+    );
+    const tracker = createTimelineTracker(initialStepPx);
+
     const remainingMap = new Map(orderedTargets.map((t) => [t.photoId, t]));
     const selectedChunk = [];
     let flushedSelectedCount = 0;
@@ -4411,6 +4817,8 @@
     const totalCount = orderedTargets.length;
     const chunkLimit = Math.max(1, Math.min(400, maxChunkSize));
     const effectiveLimit = () => Math.min(chunkLimit, Math.max(0, maxSelect - flushedSelectedCount));
+    const hasUndatedRemaining = () =>
+      Array.from(remainingMap.values()).some((t) => !Number.isFinite(t.timestampMs));
 
     const emitSelecting = () => {
       onProgress?.({
@@ -4423,9 +4831,16 @@
 
     const flushIfFull = async () => {
       if (typeof onChunkFull === 'function' && selectedChunk.length >= chunkLimit && !signal?.aborted) {
+        const scNow = getActiveSc();
+        const maxTopBefore = scNow ? Math.max(0, (scNow.scrollHeight || 0) - (scNow.clientHeight || 0)) : 0;
         const chunkCopy = selectedChunk.splice(0, selectedChunk.length);
         flushedSelectedCount += chunkCopy.length;
         await onChunkFull(chunkCopy);
+        const scAfter = getActiveSc();
+        const maxTopAfter = scAfter ? Math.max(0, (scAfter.scrollHeight || 0) - (scAfter.clientHeight || 0)) : 0;
+        if (Math.abs(maxTopAfter - maxTopBefore) > 40) {
+          tracker.clear();
+        }
         return true;
       }
       return false;
@@ -4450,45 +4865,91 @@
       return flushedAny;
     };
 
-    // Phase 1: Bereits gemountete Kacheln sofort markieren
+    // Phase 1: Bereits gemountete Kacheln sofort markieren & initiale Zeitachse kalibrieren
     await harvestStep();
+    const scPhase1 = getActiveSc();
+    const maxTopPhase1 = scPhase1 ? Math.max(0, (scPhase1.scrollHeight || 0) - (scPhase1.clientHeight || 0)) : 0;
+    if (scPhase1 && maxTopPhase1 > 0) {
+      const rangeNow = getMountedGridTimestampRange(scPhase1);
+      if (rangeNow) tracker.record(scPhase1.scrollTop || 0, rangeNow);
+    }
 
-    // Phase 2: Gezielte Sprünge (mit scrollRatio & datumsgeführter Binärsuche) nur bei kleinen Mengen
+    // Phase 2: Datumsgeführte Direkt-Sprünge für ALLE Ziele mit Zeitstempel (älteste → neueste)
+    const datedTargets = Array.from(remainingMap.values())
+      .filter((t) => Number.isFinite(t.timestampMs))
+      .sort((a, b) => a.timestampMs - b.timestampMs);
+
+    if (datedTargets.length > 0 && !signal?.aborted && getTotalSelected() < maxSelect) {
+      for (const target of datedTargets) {
+        if (signal?.aborted || getTotalSelected() >= maxSelect || tracker.sortOrder === 'unsorted') break;
+        if (!remainingMap.has(target.photoId)) continue;
+
+        const scSeek = getActiveSc();
+        if (!scSeek) break;
+
+        onProgress?.({
+          phase: 'seeking',
+          selected: getTotalSelected(),
+          total: totalCount,
+          displayDate: target.displayDate || '',
+        });
+
+        const foundTile = await seekGridByTimestamp(scSeek, target, {
+          tracker,
+          signal,
+          onLanded: async () => {
+            if (hasAnyMountedTarget(remainingMap)) {
+              await harvestStep();
+            }
+            return !remainingMap.has(target.photoId);
+          },
+        });
+
+        if (foundTile && remainingMap.has(target.photoId) && !signal?.aborted) {
+          await harvestStep();
+        }
+      }
+    }
+
+    // Phase 2b: Hinweis-Sprünge für kleine Mengen ohne Zeitstempel
     if (
       orderedTargets.length <= 12 &&
       remainingMap.size > 0 &&
+      hasUndatedRemaining() &&
       !signal?.aborted &&
       getTotalSelected() < maxSelect
     ) {
-      const snapshot = Array.from(remainingMap.values());
-      for (const target of snapshot) {
+      const undatedSnapshot = Array.from(remainingMap.values()).filter(
+        (t) => !Number.isFinite(t.timestampMs)
+      );
+      for (const target of undatedSnapshot) {
         if (signal?.aborted || getTotalSelected() >= maxSelect) break;
         if (!remainingMap.has(target.photoId)) continue;
         emitSelecting();
         const foundTile = await findGridTileWithScroll(target.photoId, target.scrollTop, {
           scrollRatio: target.scrollRatio,
           timestampMs: target.timestampMs,
-          scrollContainer: initialSc,
+          dateSource: target.dateSource,
+          scrollContainer: getActiveSc(),
+          tracker,
           signal,
         });
-        if (foundTile && !signal?.aborted) {
+        if (foundTile && remainingMap.has(target.photoId) && !signal?.aborted) {
           await harvestStep();
         }
       }
     }
 
-    // Phase 3: Einmaliger Single-Pass-Sweep durch das Raster für weit entfernte / große Gruppen
-    const sc =
-      initialSc && initialSc.isConnected && initialSc.scrollHeight > initialSc.clientHeight + 40
-        ? initialSc
-        : findGridScrollContainer();
+    // Phase 3: Fallback-Single-Pass-Sweep NUR für undatierte Ziele oder unsortierte Ansicht
+    const sc = getActiveSc();
     const initialMaxTop = sc ? Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0)) : 0;
     if (
       sc &&
       initialMaxTop > 0 &&
       remainingMap.size > 0 &&
       !signal?.aborted &&
-      getTotalSelected() < maxSelect
+      getTotalSelected() < maxSelect &&
+      (tracker.sortOrder === 'unsorted' || hasUndatedRemaining())
     ) {
       const stepPx = Math.max(400, Math.round((sc.clientHeight || window.innerHeight || 800) * 0.8));
       const remList = Array.from(remainingMap.values());
@@ -4505,6 +4966,8 @@
         let lastMaxTop = -1;
 
         while (!signal?.aborted && remainingMap.size > 0 && getTotalSelected() < maxSelect) {
+          if (tracker.sortOrder !== 'unsorted' && !hasUndatedRemaining()) break;
+
           const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
           const clampedTop = Math.min(maxTop, curTop);
           const atBottom = clampedTop >= maxTop - 15;
@@ -4524,6 +4987,7 @@
           });
 
           if (remainingMap.size === 0 || getTotalSelected() >= maxSelect) break;
+          if (tracker.sortOrder !== 'unsorted' && !hasUndatedRemaining()) break;
           if (toTopExclusive !== null && clampedTop >= toTopExclusive) break;
 
           const newMaxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
@@ -4543,7 +5007,13 @@
       };
 
       await sweepRange(startTop, null);
-      if (startTop > 0 && remainingMap.size > 0 && !signal?.aborted && getTotalSelected() < maxSelect) {
+      if (
+        startTop > 0 &&
+        remainingMap.size > 0 &&
+        !signal?.aborted &&
+        getTotalSelected() < maxSelect &&
+        (tracker.sortOrder === 'unsorted' || hasUndatedRemaining())
+      ) {
         await sweepRange(0, startTop);
       }
     }
@@ -4723,6 +5193,7 @@
         scrollTop: target.scrollTop,
         scrollRatio: target.scrollRatio,
         timestampMs: target.timestampMs,
+        dateSource: target.dateSource,
         autoConfirm,
         signal,
       });

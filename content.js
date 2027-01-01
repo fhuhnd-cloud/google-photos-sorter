@@ -1577,8 +1577,11 @@
         const batchRes = await actions.deleteGridPhotosBatch(orderedTargets, {
           autoConfirm: true,
           signal: ac.signal,
-          onProgress: ({ phase, index, total, count, selected, scrollPct }) => {
-            if (phase === 'sweeping') {
+          onProgress: ({ phase, index, total, count, selected, scrollPct, displayDate }) => {
+            if (phase === 'seeking') {
+              const dateHint = displayDate ? ` (${displayDate})` : '';
+              showToast(`🔍 Springe zu Datum${dateHint}… ${selected}/${total} markiert · Esc = Stopp`, 'info');
+            } else if (phase === 'sweeping') {
               const pctText = Number.isFinite(scrollPct) ? ` (${scrollPct} %)` : '';
               showToast(`☑ Durchsuche Raster & markiere… ${selected}/${total}${pctText} · Esc = Stopp`, 'info');
             } else if (phase === 'selecting') {
@@ -1608,6 +1611,7 @@
             scrollTop: target.scrollTop,
             scrollRatio: target.scrollRatio,
             timestampMs: target.timestampMs,
+            dateSource: target.dateSource,
             autoConfirm: true,
           });
           if (res?.ok) {
@@ -1733,8 +1737,11 @@
     try {
       const res = await actions.addGridPhotosToAlbum(targets, {
         signal: ac.signal,
-        onProgress: ({ phase, index, total, selected, scrollPct }) => {
-          if (phase === 'sweeping') {
+        onProgress: ({ phase, index, total, selected, scrollPct, displayDate }) => {
+          if (phase === 'seeking') {
+            const dateHint = displayDate ? ` (${displayDate})` : '';
+            showToast(`🔍 Springe zu Datum${dateHint}… ${selected}/${total} markiert · Esc = Stopp`, 'info');
+          } else if (phase === 'sweeping') {
             const pctText = Number.isFinite(scrollPct) ? ` (${scrollPct} %)` : '';
             showToast(`☑ Durchsuche Raster & markiere… ${selected}/${total}${pctText} · Esc = Stopp`, 'info');
           } else if (phase === 'selecting') {

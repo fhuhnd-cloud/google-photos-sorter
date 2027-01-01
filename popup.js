@@ -8,7 +8,6 @@
   const DEFAULT_SETTINGS = {
     enabled: true,
     autoConfirmDelete: true,
-    topPickMode: 'setTopPick',
     showBadge: true,
     debugMode: false,
   };
@@ -35,12 +34,6 @@
     els.autoDelete.checked = Boolean(settings.autoConfirmDelete);
     els.showBadge.checked = Boolean(settings.showBadge);
     els.debugMode.checked = Boolean(settings.debugMode);
-
-    if (settings.topPickMode === 'keepOnlyThis') {
-      els.topModeKeep.checked = true;
-    } else {
-      els.topModeSet.checked = true;
-    }
 
     els.masterDesc.textContent = settings.enabled
       ? 'Tastenkürzel sind auf photos.google.com aktiv'
@@ -119,17 +112,6 @@
       );
     });
 
-    for (const radio of [els.topModeSet, els.topModeKeep]) {
-      radio.addEventListener('change', async () => {
-        if (!radio.checked) return;
-        const topPickMode = radio.value;
-        await savePatch(
-          { topPickMode },
-          topPickMode === 'keepOnlyThis' ? 'Taste T: Nur dieses behalten' : 'Taste T: Top-Foto setzen'
-        );
-      });
-    }
-
     els.showBadge.addEventListener('change', async () => {
       const showBadge = els.showBadge.checked;
       await savePatch({ showBadge }, showBadge ? 'Status-Badge sichtbar' : 'Status-Badge ausgeblendet');
@@ -160,8 +142,6 @@
     els.masterDesc = document.getElementById('master-desc');
     els.enabled = document.getElementById('opt-enabled');
     els.autoDelete = document.getElementById('opt-auto-delete');
-    els.topModeSet = document.getElementById('top-mode-set');
-    els.topModeKeep = document.getElementById('top-mode-keep');
     els.showBadge = document.getElementById('opt-show-badge');
     els.debugMode = document.getElementById('opt-debug-mode');
     els.btnScanLabels = document.getElementById('btn-scan-labels');

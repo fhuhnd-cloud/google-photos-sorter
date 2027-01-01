@@ -12,7 +12,7 @@
       <img src="icons/icon-48.png" width="32" height="32" alt="Google Photos Keyboard Pro Logo" class="logo">
       <div class="brand-text">
         <h1 class="title">Keyboard Pro</h1>
-        <p class="subtitle">Google Fotos · v1.1.0</p>
+        <p class="subtitle">Google Fotos · v1.2.0</p>
       </div>
     </div>
     <span id="tab-status" class="tab-status" data-connected="false">Kein Fotos-Tab</span>
@@ -33,32 +33,22 @@
       <label class="switch-row" for="opt-auto-delete">
         <span class="row-copy">
           <span class="row-title">Lösch-Bestätigung automatisch klicken</span>
-          <span class="row-desc">Überspringt die Rückfrage „In Papierkorb verschieben“ bei <kbd>X</kbd> / <kbd>Entf</kbd></span>
+          <span class="row-desc">Überspringt Rückfragen bei <kbd>Entf</kbd> / <kbd>⌫</kbd> &amp; <kbd>⇧+D</kbd></span>
         </span>
         <input id="opt-auto-delete" class="switch" type="checkbox" role="switch" checked>
       </label>
 
       <div class="divider" role="separator"></div>
 
-      <fieldset class="radio-group">
-        <legend class="row-title">Taste <kbd>T</kbd> im Foto-Stapel</legend>
-        <div class="radio-options">
-          <label class="radio-card" for="top-mode-set">
-            <input id="top-mode-set" type="radio" name="topPickMode" value="setTopPick" checked>
-            <span class="radio-copy">
-              <span class="radio-title">Als Top-Foto festlegen</span>
-              <span class="radio-desc">Nur markieren, alle anderen Fotos behalten</span>
-            </span>
-          </label>
-          <label class="radio-card" for="top-mode-keep">
-            <input id="top-mode-keep" type="radio" name="topPickMode" value="keepOnlyThis">
-            <span class="radio-copy">
-              <span class="radio-title">Nur dieses behalten</span>
-              <span class="radio-desc">Übrige Fotos im Stapel aufräumen / löschen</span>
-            </span>
-          </label>
-        </div>
-      </fieldset>
+      <div class="row-copy">
+        <span class="row-title">Schnellübersicht Stapel &amp; Aktionen</span>
+        <span class="row-desc">
+          <kbd>←</kbd>/<kbd>→</kbd> Foto · <kbd>↑</kbd>/<kbd>↓</kbd> Stapel · <kbd>d</kbd> Top-Foto · <kbd>⇧+D</kbd> Rest löschen
+        </span>
+        <span class="row-desc">
+          <kbd>a</kbd> Album · <kbd>s</kbd> Archiv · <kbd>f</kbd> Favorit · <kbd>Leertaste</kbd> Zoom
+        </span>
+      </div>
 
       <div class="divider" role="separator"></div>
 

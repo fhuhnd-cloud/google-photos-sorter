@@ -172,26 +172,45 @@
       excludeNav: true,
     },
 
-    // Stapel-Optionsmenü (innerhalb eines geöffneten Foto-Stapels)
+    // Stapel-Optionsmenü (innerhalb eines geöffneten Foto-Stapels oder Thumbnail-Hover-Menüs)
     stackOptionsBtn: {
       labels: [
         'Stapeloptionen',
         'Weitere Optionen für Stapel',
         'Stapel verwalten',
+        'Optionen für dieses Foto',
+        'Miniaturansicht-Menü',
         'Weitere Optionen',
+        'Optionen',
+        'Menü',
         'Stack options',
         'More stack options',
         'Manage stack',
+        'Thumbnail menu',
+        'Photo options',
         'More options',
+        'Options',
+        'Menu',
       ],
-      contains: ['stapeloptionen', 'stack options', 'stapel verwalten', 'manage stack', 'weitere optionen', 'more options'],
+      contains: [
+        'stapeloptionen',
+        'stack options',
+        'stapel verwalten',
+        'manage stack',
+        'miniaturansicht',
+        'thumbnail menu',
+        'optionen für dieses foto',
+        'photo options',
+        'weitere optionen',
+        'more options',
+      ],
       exclude: [],
       roles: 'button, [role="button"]',
       matchText: false,
       excludeNav: true,
     },
 
-    // Archivieren / Aus Archiv entfernen (E / V)
+    // Archivieren / Aus Archiv entfernen (s)
     archiveBtn: {
       labels: [
         'Archivieren',
@@ -210,7 +229,7 @@
       excludeNav: true,
     },
 
-    // Zum Album hinzufügen (L / M) — Eintrag im Menü oder direkter Button
+    // Zum Album hinzufügen (a) — Eintrag im Menü oder direkter Button
     addToAlbumBtn: {
       labels: [
         'Zum Album hinzufügen',
@@ -251,7 +270,7 @@
       excludeNav: true,
     },
 
-    // Foto-Stapel öffnen (S)
+    // Foto-Stapel öffnen (↑ / ↓)
     openStackBtn: {
       labels: [
         'Stapel öffnen',
@@ -274,7 +293,7 @@
       excludeNav: true,
     },
 
-    // Als Top-Foto festlegen (T — Modus „setTopPick“)
+    // Als Top-Foto festlegen (d)
     setTopPickBtn: {
       labels: [
         'Als Top-Foto festlegen',
@@ -294,18 +313,32 @@
       excludeNav: true,
     },
 
-    // Nur dieses Foto behalten / Rest des Stapels löschen (T — Modus „keepOnlyThis“)
+    // Nur dieses Foto behalten / Rest des Stapels löschen (⇧+D)
     keepOnlyThisBtn: {
       labels: [
+        'Dieses behalten, Rest löschen',
+        'Dieses Foto behalten, Rest löschen',
+        'Dieses behalten und Rest löschen',
         'Nur dieses behalten',
         'Nur dieses Foto behalten',
         'Nur diese behalten',
         'Rest löschen',
+        'Keep this, delete rest',
+        'Keep this photo, delete rest',
+        'Keep this and delete rest',
         'Keep only this',
         'Keep only this photo',
         'Keep this photo',
       ],
-      contains: ['nur dieses behalten', 'nur dieses foto behalten', 'keep only this'],
+      contains: [
+        'behalten, rest',
+        'behalten und rest',
+        'nur dieses behalten',
+        'nur dieses foto behalten',
+        'keep this, delete rest',
+        'keep only this',
+        'delete rest',
+      ],
       exclude: ['abbrechen', 'cancel'],
       roles: '[role="menuitem"], [role="option"], button, [role="button"]',
       matchText: true,
@@ -316,17 +349,27 @@
     confirmKeepOnlyThisBtn: {
       labels: [
         'Nur dieses behalten',
+        'Dieses behalten, Rest löschen',
         'In Papierkorb verschieben',
         'In den Papierkorb verschieben',
         'Behalten',
         'Löschen',
         'Keep only this',
+        'Keep this, delete rest',
         'Move to trash',
         'Move to bin',
         'Keep',
         'Delete',
       ],
-      contains: ['nur dieses behalten', 'keep only this', 'papierkorb verschieben', 'move to trash', 'move to bin'],
+      contains: [
+        'nur dieses behalten',
+        'behalten, rest',
+        'keep only this',
+        'keep this, delete rest',
+        'papierkorb verschieben',
+        'move to trash',
+        'move to bin',
+      ],
       exclude: ['abbrechen', 'cancel'],
       roles: 'button, [role="button"]',
       matchText: true,
@@ -343,22 +386,56 @@
       excludeNav: true,
     },
 
-    // Zoom umschalten (Leertaste)
-    zoomBtn: {
+    // Heranzoomen (Leertaste — Zoom-In-Button)
+    zoomInBtn: {
       labels: [
         'Heranzoomen',
-        'Herauszoomen',
-        'Zoomen',
         'Vergrößern',
-        'Verkleinern',
-        'Zoom umschalten',
+        'Ansicht vergrößern',
+        'Einzoomen',
+        'Zoomen',
         'Zoom in',
-        'Zoom out',
         'Zoom',
-        'Toggle zoom',
       ],
-      contains: ['heranzoomen', 'herauszoomen', 'zoom in', 'zoom out'],
-      exclude: [],
+      contains: ['heranzoomen', 'vergrößern', 'einzoomen', 'zoom in'],
+      exclude: ['herauszoomen', 'verkleinern', 'zurücksetzen', 'anpassen', 'zoom out', 'reset', 'fit'],
+      roles: 'button, [role="button"]',
+      matchText: false,
+      excludeNav: true,
+    },
+
+    // Herauszoomen / Zoom zurücksetzen (Leertaste — Zoom-Out-Button)
+    zoomOutBtn: {
+      labels: [
+        'Herauszoomen',
+        'Verkleinern',
+        'Ansicht verkleinern',
+        'Auszoomen',
+        'Zoom zurücksetzen',
+        'An Bildschirm anpassen',
+        'An Fenster anpassen',
+        'Standardgröße',
+        'Zoom out',
+        'Reset zoom',
+        'Fit to screen',
+        'Fit to window',
+        'Exit zoom',
+        'Original size',
+      ],
+      contains: [
+        'herauszoomen',
+        'verkleinern',
+        'auszoomen',
+        'zoom zurücksetzen',
+        'an bildschirm anpassen',
+        'an fenster anpassen',
+        'zoom out',
+        'reset zoom',
+        'fit to screen',
+        'fit to window',
+        'exit zoom',
+      ],
+      exclude: ['heranzoomen', 'vergrößern', 'einzoomen', 'zoom in'],
       roles: 'button, [role="button"]',
       matchText: false,
       excludeNav: true,
@@ -370,6 +447,9 @@
 
   /** Merkt sich den zuletzt gewählten Index pro Stapel-Leiste, falls kein aria-selected gesetzt ist. */
   const stackIndexByContainer = new WeakMap();
+
+  /** Merkt sich den Zoom-Zustand pro Foto-URL (setzt sich bei Foto-Wechsel automatisch zurück). */
+  let trackedZoomState = { path: '', zoomed: false };
 
   /**
    * Normalisiert Text für robuste Vergleiche (Trimmen, Whitespace zusammenfassen, lowercase).
@@ -588,13 +668,34 @@
   }
 
   /**
+   * Berechnet den Mittelpunkt eines Elements, begrenzt auf den sichtbaren Viewport.
+   * Wichtig bei stark herangezoomten Bildern, deren Box größer als der Bildschirm ist.
+   */
+  function getClampedCenter(el) {
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const rawX = rect.left + rect.width / 2;
+    const rawY = rect.top + rect.height / 2;
+    const maxX = Math.max(20, vw - 20);
+    const maxY = Math.max(20, vh - 20);
+    return {
+      clientX: Math.min(Math.max(rawX, 20), maxX),
+      clientY: Math.min(Math.max(rawY, 20), maxY),
+    };
+  }
+
+  /**
    * Simuliert einen vollständigen Pointer-/Mausklick inkl. `el.click()`.
    */
-  function simulateClick(el) {
+  function simulateClick(el, { useClampedCenter = true } = {}) {
     if (!el) return false;
-    const rect = el.getBoundingClientRect();
-    const clientX = rect.left + rect.width / 2;
-    const clientY = rect.top + rect.height / 2;
+    const { clientX, clientY } = useClampedCenter
+      ? getClampedCenter(el)
+      : (() => {
+          const r = el.getBoundingClientRect();
+          return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+        })();
     const common = {
       bubbles: true,
       cancelable: true,
@@ -633,24 +734,86 @@
   }
 
   /**
-   * Simuliert einen Doppelklick in der Mitte eines Elements (Zoom-Fallback).
+   * Simuliert ein Hover über ein Element (z. B. um das Drei-Punkte-Menü auf einem Stapel-Thumbnail einzublenden).
+   */
+  function simulateHover(el) {
+    if (!el) return false;
+    const { clientX, clientY } = getClampedCenter(el);
+    const common = {
+      bubbles: true,
+      cancelable: false,
+      composed: true,
+      view: window,
+      clientX,
+      clientY,
+    };
+    try {
+      if (typeof PointerEvent === 'function') {
+        const pe = new PointerEvent('pointerenter', { ...common, bubbles: false, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+        syntheticEvents.add(pe);
+        el.dispatchEvent(pe);
+        const pm = new PointerEvent('pointermove', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+        syntheticEvents.add(pm);
+        el.dispatchEvent(pm);
+      }
+      const me = new MouseEvent('mouseenter', { ...common, bubbles: false });
+      syntheticEvents.add(me);
+      el.dispatchEvent(me);
+      const mo = new MouseEvent('mouseover', common);
+      syntheticEvents.add(mo);
+      el.dispatchEvent(mo);
+    } catch (_) {
+      // Ignorieren in eingeschränkten Test-Umgebungen
+    }
+    return true;
+  }
+
+  /**
+   * Simuliert einen vollständigen Doppelklick (inkl. detail:1 + detail:2 Klick-Sequenz)
+   * am sichtbaren Mittelpunkt eines Elements (Zoom-Fallback).
    */
   function simulateDoubleClick(el) {
     if (!el) return false;
-    const rect = el.getBoundingClientRect();
-    const clientX = rect.left + rect.width / 2;
-    const clientY = rect.top + rect.height / 2;
-    const opts = {
+    const { clientX, clientY } = getClampedCenter(el);
+    const base = {
       bubbles: true,
       cancelable: true,
       composed: true,
       view: window,
       clientX,
       clientY,
-      detail: 2,
       button: 0,
     };
-    const ev = new MouseEvent('dblclick', opts);
+
+    try {
+      for (const detail of [1, 2]) {
+        if (typeof PointerEvent === 'function') {
+          const pd = new PointerEvent('pointerdown', { ...base, detail, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+          syntheticEvents.add(pd);
+          el.dispatchEvent(pd);
+        }
+        const md = new MouseEvent('mousedown', { ...base, detail, buttons: 1 });
+        syntheticEvents.add(md);
+        el.dispatchEvent(md);
+
+        if (typeof PointerEvent === 'function') {
+          const pu = new PointerEvent('pointerup', { ...base, detail, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+          syntheticEvents.add(pu);
+          el.dispatchEvent(pu);
+        }
+        const mu = new MouseEvent('mouseup', { ...base, detail, buttons: 0 });
+        syntheticEvents.add(mu);
+        el.dispatchEvent(mu);
+
+        const ck = new MouseEvent('click', { ...base, detail, buttons: 0 });
+        syntheticEvents.add(ck);
+        el.dispatchEvent(ck);
+      }
+    } catch (_) {
+      // Fallback direkt zu dblclick
+    }
+
+    const ev = new MouseEvent('dblclick', { ...base, detail: 2, buttons: 0 });
     syntheticEvents.add(ev);
     el.dispatchEvent(ev);
     return true;
@@ -1766,84 +1929,334 @@
   }
 
   /**
+   * Extrahiert den stabilen Basis-Schlüssel einer Google-Fotos-Bild-URL (vor `=w...-h...`).
+   */
+  function extractMediaKey(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.startsWith('data:')) return '';
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx > 0 && /googleusercontent\.com|ggpht\.com|photos\.google\.com/i.test(trimmed)) {
+      return trimmed.slice(0, eqIdx);
+    }
+    const qIdx = trimmed.indexOf('?');
+    return qIdx > 0 ? trimmed.slice(0, qIdx) : trimmed;
+  }
+
+  /**
+   * Extrahiert die Photo-ID aus einem `/photo/<id>`-Pfad oder Link.
+   */
+  function extractPhotoIdFromUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const m = url.match(/\/photo\/([^/?#]+)/);
+    return m ? m[1] : '';
+  }
+
+  /**
+   * Liest die Bild-URL eines Elements aus (`<img>`, Kind-`<img>` oder CSS `background-image`).
+   */
+  function getElementMediaUrl(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.tagName === 'IMG') {
+      return el.currentSrc || el.src || el.getAttribute('src') || '';
+    }
+    const style = window.getComputedStyle(el);
+    const bg = style?.backgroundImage || el.style?.backgroundImage || '';
+    if (bg && bg !== 'none') {
+      const m = bg.match(/url\(["']?([^"')]+)["']?\)/i);
+      if (m && m[1]) return m[1];
+    }
+    const img = el.querySelector('img');
+    if (img) {
+      return img.currentSrc || img.src || img.getAttribute('src') || '';
+    }
+    const bgChild = Array.from(el.querySelectorAll('div, span')).slice(0, 6).find((child) => {
+      const cbg = window.getComputedStyle(child)?.backgroundImage || child.style?.backgroundImage || '';
+      return cbg && cbg.includes('url(');
+    });
+    if (bgChild) {
+      const cbg = window.getComputedStyle(bgChild)?.backgroundImage || bgChild.style?.backgroundImage || '';
+      const m = cbg.match(/url\(["']?([^"')]+)["']?\)/i);
+      if (m && m[1]) return m[1];
+    }
+    return '';
+  }
+
+  /**
+   * Prüft, ob ein Element im Viewport nicht von einem Overlay (z. B. Lightbox über Raster) verdeckt ist.
+   */
+  function isUnoccludedInViewport(el, allowedContainer = null) {
+    if (typeof document.elementsFromPoint !== 'function') return true;
+    const { clientX, clientY } = getClampedCenter(el);
+    const stack = document.elementsFromPoint(clientX, clientY);
+    if (!stack || stack.length === 0) return true; // Test-/Mock-Umgebung
+    const topLimit = Math.min(3, stack.length);
+    for (let i = 0; i < topLimit; i++) {
+      const hit = stack[i];
+      if (!hit) continue;
+      if (hit === el || el.contains(hit)) return true;
+      if (allowedContainer && allowedContainer.contains(hit)) return true;
+      if (hit.contains(el) && hit !== document.body && hit !== document.documentElement) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Findet das Hauptfoto (`<img>` oder `<canvas>`) im aktuellen Viewer (nicht in Dialogen/Menüs/Filmstrip).
+   */
+  function getMainViewerPhotoElement() {
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const candidates = Array.from(document.querySelectorAll('img, canvas')).filter((el) => {
+      if (!isElementUsable(el, { ignoreViewport: true })) return false;
+      if (el.closest('[role="dialog"], [role="alertdialog"], [role="menu"], nav, [role="navigation"]')) {
+        return false;
+      }
+      const listParent = el.closest('[role="listbox"], [role="tablist"], [role="list"]');
+      if (listParent) {
+        const pr = listParent.getBoundingClientRect();
+        if (pr.height <= 220) return false;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width <= 200 || r.height <= 200) return false;
+      // Kleine Filmstrip-Thumbnails am unteren Rand ignorieren
+      if (r.top >= vh * 0.62 && r.height <= 220) return false;
+      return true;
+    });
+
+    candidates.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return rb.width * rb.height - ra.width * ra.height;
+    });
+
+    return candidates[0] || null;
+  }
+
+  /**
+   * Löst eine visuelle Thumbnail-Kachel auf ihr anklickbares Item-Element auf (max. 4 Ebenen hoch).
+   */
+  function resolveStackClickableItem(tile, stopAtContainer = null) {
+    let cur = tile;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    for (let depth = 0; depth < 4 && cur && cur !== document.body && cur !== stopAtContainer; depth++) {
+      if (
+        cur.matches(
+          'a, button, [role="button"], [role="option"], [role="tab"], [role="listitem"], [tabindex="0"], [jsaction], li'
+        )
+      ) {
+        const r = cur.getBoundingClientRect();
+        if (r.width <= vw * 0.4 && r.height <= 240) {
+          return cur;
+        }
+        break;
+      }
+      const parent = cur.parentElement;
+      if (!parent || parent === stopAtContainer || parent === document.body) break;
+      const pr = parent.getBoundingClientRect();
+      if (pr.width > vw * 0.4 || pr.height > 240) break;
+      cur = parent;
+    }
+    return tile;
+  }
+
+  function findSharedAncestor(a, b, maxDepth = 5) {
+    const ancestors = new Set();
+    let cur = a;
+    for (let d = 0; d <= maxDepth && cur && cur !== document.body; d++) {
+      ancestors.add(cur);
+      cur = cur.parentElement;
+    }
+    cur = b;
+    for (let d = 0; d <= maxDepth && cur && cur !== document.body; d++) {
+      if (ancestors.has(cur)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  /**
    * Sucht eine aktuell geöffnete Stapel-Thumbnailleiste (Filmstrip) in der Einzelbild-Ansicht.
+   * Strategie 1: semantische Container (`listbox`, `tablist`, `list`, `aria-label` mit Stapel/Stack/Filmstreifen/Filmstrip).
+   * Strategie 2: visueller Filmstreifen im unteren Viewport-Bereich (`<img>`, `background-image`, `a[href*="/photo/"]`),
+   *              geschützt vor verdeckten Hintergrund-Rastern per `elementsFromPoint`.
    */
   function findOpenStackStrip() {
-    const vh = window.innerHeight || document.documentElement.clientHeight || 1080;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
 
-    // 1. Semantisch beschriftete Stapel-Container
+    // 1. Semantisch beschriftete Stapel- / Filmstrip-Container
     const explicitContainers = Array.from(
       document.querySelectorAll(
-        '[role="listbox"], [role="tablist"], [aria-label*="Stapel" i], [aria-label*="Stack" i]'
+        '[role="listbox"], [role="tablist"], [role="list"], [aria-label*="Stapel" i], [aria-label*="Stack" i], [aria-label*="Filmstreifen" i], [aria-label*="Filmstrip" i]'
       )
     ).filter((el) => !isExtensionElement(el) && isElementUsable(el, { ignoreViewport: true }));
 
     for (const container of explicitContainers) {
       if (isNavElement(container)) continue;
-      // Kein offenes Haupt-Album-Menü verwechseln
-      if (container.closest('[role="dialog"], [role="menu"]')) continue;
-      const items = Array.from(
-        container.querySelectorAll('[role="option"], [role="tab"], button, [role="button"]')
-      ).filter((item) => isElementUsable(item, { ignoreViewport: true }));
+      if (container.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
+      const rawItems = Array.from(
+        container.querySelectorAll(
+          '[role="option"], [role="tab"], [role="listitem"], a[href*="/photo/"], li, button, [role="button"], [tabindex="0"]'
+        )
+      ).filter((item) => {
+        if (!isElementUsable(item, { ignoreViewport: true }) || isNavElement(item)) return false;
+        const r = item.getBoundingClientRect();
+        return r.width >= 20 && r.height >= 20 && r.width <= vw * 0.45 && r.height <= 260;
+      });
+
+      const items = rawItems.filter((el) => !rawItems.some((other) => other !== el && el.contains(other)));
       if (items.length >= 2) {
+        items.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
         return { container, items };
       }
     }
 
-    // 2. Heuristik für Google Fotos Filmstrip am unteren Rand (nur in der Einzelbild-Ansicht!)
+    // 2. Visueller Bottom-Filmstrip-Detector (nur in der Einzelbild-Ansicht)
     if (!isPhotoView()) return null;
 
-    const thumbButtons = Array.from(document.querySelectorAll('button, [role="button"], [role="option"], [role="tab"]')).filter(
-      (el) => {
-        if (!isElementUsable(el) || isNavElement(el) || el.closest('[role="dialog"], [role="menu"]')) return false;
-        const hasThumb = Boolean(el.querySelector('img'));
-        if (!hasThumb) return false;
-        const rect = el.getBoundingClientRect();
-        return rect.top >= vh * 0.62 && rect.width >= 24 && rect.width <= 180 && rect.height >= 24 && rect.height <= 180;
-      }
+    const visualTiles = [];
+    const tileCandidates = Array.from(
+      document.querySelectorAll('a[href*="/photo/"], img, div, span, button, [role="button"]')
     );
 
-    if (thumbButtons.length < 2) return null;
+    for (const el of tileCandidates) {
+      if (isExtensionElement(el) || isNavElement(el)) continue;
+      if (el.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
+      if (!isElementUsable(el)) continue;
 
-    // Gruppierung nach direktem Elterncontainer / Großelterncontainer
-    const groups = new Map();
-    for (const btn of thumbButtons) {
-      const groupKey = btn.parentElement?.parentElement || btn.parentElement;
-      if (!groupKey) continue;
-      if (!groups.has(groupKey)) groups.set(groupKey, []);
-      groups.get(groupKey).push(btn);
+      const r = el.getBoundingClientRect();
+      if (r.top < vh * 0.58 || r.bottom > vh + 12) continue;
+      if (r.width < 24 || r.width > 220 || r.height < 24 || r.height > 220) continue;
+
+      let isVisualTile = false;
+      if (el.tagName === 'IMG') {
+        isVisualTile = Boolean(el.currentSrc || el.src || el.getAttribute('src'));
+      } else if (el.tagName === 'A' && String(el.getAttribute('href') || '').includes('/photo/')) {
+        isVisualTile = true;
+      } else if (el.tagName === 'DIV' || el.tagName === 'SPAN') {
+        const bg = window.getComputedStyle(el)?.backgroundImage || el.style?.backgroundImage || '';
+        isVisualTile = Boolean(bg && bg.includes('url('));
+      }
+
+      if (!isVisualTile) continue;
+      if (!isUnoccludedInViewport(el)) continue;
+
+      visualTiles.push(el);
     }
 
-    let bestGroup = null;
-    for (const [container, items] of groups.entries()) {
-      if (items.length >= 2 && (!bestGroup || items.length > bestGroup.items.length)) {
-        bestGroup = { container, items };
+    if (visualTiles.length < 2) return null;
+
+    // Zu anklickbaren Items auflösen & verschachtelte Duplikate entfernen
+    const resolved = visualTiles.map((tile) => resolveStackClickableItem(tile));
+    const uniqueItems = Array.from(new Set(resolved));
+    const leafItems = uniqueItems.filter((el) => !uniqueItems.some((other) => other !== el && el.contains(other)));
+
+    if (leafItems.length < 2) return null;
+
+    // Nach horizontalem Band (gleiche Y-Höhe ±36px) & gemeinsamem Elterncontainer (≤5 Ebenen) gruppieren
+    const bands = [];
+    for (const item of leafItems) {
+      const r = item.getBoundingClientRect();
+      const cy = r.top + r.height / 2;
+      let matchedBand = bands.find((b) => {
+        if (Math.abs(cy - b.centerY) > 36) return false;
+        return Boolean(findSharedAncestor(b.items[0], item, 5));
+      });
+      if (!matchedBand) {
+        matchedBand = { centerY: cy, items: [] };
+        bands.push(matchedBand);
+      }
+      matchedBand.items.push(item);
+    }
+
+    let bestBand = null;
+    for (const band of bands) {
+      if (band.items.length >= 2 && (!bestBand || band.items.length > bestBand.items.length)) {
+        bestBand = band;
       }
     }
-    return bestGroup;
+
+    if (!bestBand) return null;
+
+    bestBand.items.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    let sharedContainer = bestBand.items[0].parentElement || document.body;
+    for (let i = 1; i < bestBand.items.length; i++) {
+      const common = findSharedAncestor(sharedContainer, bestBand.items[i], 6);
+      if (common) sharedContainer = common;
+    }
+
+    return { container: sharedContainer, items: bestBand.items };
   }
 
   /**
-   * Öffnet einen Foto-Stapel oder wechselt zum nächsten/vorherigen Bild im geöffneten Stapel (S / Shift+S).
+   * Ermittelt den Index des aktuell angezeigten Fotos innerhalb eines Stapel-Filmstrips
+   * anhand von 4 priorisierten Signalen: ARIA-Status → URL-Photo-ID → Medien-URL → gemerkter Index.
+   */
+  function findActiveStackIndex(strip) {
+    if (!strip || !strip.items || strip.items.length === 0) return 0;
+    const { container, items } = strip;
+
+    // 1. Explizite ARIA-Markierung am Item oder Kindknoten
+    const ariaIdx = items.findIndex((el) => {
+      if (
+        el.getAttribute('aria-selected') === 'true' ||
+        el.getAttribute('aria-current') === 'true' ||
+        el.getAttribute('aria-current') === 'page' ||
+        el.getAttribute('aria-pressed') === 'true'
+      ) {
+        return true;
+      }
+      return Boolean(
+        el.querySelector('[aria-selected="true"], [aria-current="true"], [aria-current="page"], [aria-pressed="true"]')
+      );
+    });
+    if (ariaIdx !== -1) return ariaIdx;
+
+    // 2. Übereinstimmung mit der aktuellen Photo-ID in der URL
+    const currentPhotoId = extractPhotoIdFromUrl(window.location.pathname || '');
+    if (currentPhotoId) {
+      const urlIdx = items.findIndex((el) => {
+        const anchor = el.tagName === 'A' ? el : el.querySelector('a[href*="/photo/"]');
+        const href = anchor?.getAttribute?.('href') || '';
+        return Boolean(href && extractPhotoIdFromUrl(href) === currentPhotoId);
+      });
+      if (urlIdx !== -1) return urlIdx;
+    }
+
+    // 3. Abgleich des stabilen Basis-Medienkeys mit dem Hauptfoto im Viewer
+    const mainPhoto = getMainViewerPhotoElement();
+    const mainMediaKey = mainPhoto ? extractMediaKey(getElementMediaUrl(mainPhoto)) : '';
+    if (mainMediaKey) {
+      const mediaIdx = items.findIndex((el) => extractMediaKey(getElementMediaUrl(el)) === mainMediaKey);
+      if (mediaIdx !== -1) return mediaIdx;
+    }
+
+    // 4. Zuletzt gemerkter Index für diesen Container
+    if (stackIndexByContainer.has(container)) {
+      const saved = stackIndexByContainer.get(container);
+      if (saved >= 0 && saved < items.length) return saved;
+    }
+
+    return 0;
+  }
+
+  /**
+   * Prüft synchron, ob aktuell ein Foto-Stapel geöffnet oder ein Öffnen-Button sichtbar ist.
+   */
+  function hasPhotoStack() {
+    const strip = findOpenStackStrip();
+    if (strip && strip.items.length >= 2) return true;
+    return Boolean(findBestElement(SELECTORS.openStackBtn));
+  }
+
+  /**
+   * Öffnet einen Foto-Stapel oder wechselt zum nächsten/vorherigen Bild im geöffneten Stapel (↑ / ↓).
    */
   function openOrCycleStack(direction = 1) {
     const strip = findOpenStackStrip();
     if (strip && strip.items.length >= 2) {
       const { container, items } = strip;
-      let currentIdx = items.findIndex(
-        (el) =>
-          el.getAttribute('aria-selected') === 'true' ||
-          el.getAttribute('aria-current') === 'true' ||
-          el.getAttribute('aria-pressed') === 'true'
-      );
-
-      if (currentIdx === -1 && stackIndexByContainer.has(container)) {
-        currentIdx = stackIndexByContainer.get(container);
-      }
-      if (currentIdx === -1 || currentIdx >= items.length) {
-        currentIdx = 0;
-      }
-
+      const currentIdx = findActiveStackIndex(strip);
       const step = direction < 0 ? -1 : 1;
       const nextIdx = (currentIdx + step + items.length) % items.length;
       stackIndexByContainer.set(container, nextIdx);
@@ -1870,15 +2283,83 @@
 
     return {
       ok: false,
+      noStack: true,
       message: 'ℹ️ Kein Foto-Stapel für dieses Foto gefunden',
       tone: 'info',
     };
   }
 
   /**
-   * Setzt im geöffneten Stapel das aktuelle Foto als Top-Foto oder behält nur dieses (T).
+   * Sucht nach Hover über dem aktiven Stapel-Thumbnail den dazugehörigen Menü-Button (Drei-Punkte-Menü)
+   * und klickt den gewünschten Eintrag im geöffneten Menü an.
    */
-  async function handleTopPick({ mode = 'setTopPick', autoConfirmDelete = false } = {}) {
+  async function openThumbnailMenuAndClick(strip, itemSpec) {
+    if (!strip || !strip.items || strip.items.length === 0) return { ok: false };
+    const activeIdx = findActiveStackIndex(strip);
+    const activeItem = strip.items[activeIdx];
+    const thumbSet = new Set(strip.items);
+
+    simulateHover(activeItem);
+    if (activeItem.parentElement) {
+      simulateHover(activeItem.parentElement);
+    }
+
+    const menuTrigger = await waitForCondition(
+      () => {
+        // Zuerst im aktiven Thumbnail selbst suchen
+        const innerBtn = findBestElement(SELECTORS.stackOptionsBtn, { root: activeItem });
+        if (innerBtn && !thumbSet.has(innerBtn)) return innerBtn;
+
+        const innerAny = Array.from(activeItem.querySelectorAll('button, [role="button"]')).find(
+          (b) => !thumbSet.has(b) && isElementUsable(b, { ignoreViewport: true })
+        );
+        if (innerAny) return innerAny;
+
+        // Danach im gesamten Filmstrip-Container (z. B. Overlay-Menübutton rechts am Streifen)
+        const stripBtn = findBestElement(SELECTORS.stackOptionsBtn, { root: strip.container });
+        if (stripBtn && !thumbSet.has(stripBtn)) return stripBtn;
+
+        return null;
+      },
+      { root: strip.container, timeoutMs: 180 }
+    );
+
+    if (!menuTrigger) {
+      return { ok: false, reason: 'thumb-menu-trigger-not-found' };
+    }
+
+    const beforeMenus = new Set(getOpenMenus());
+    simulateClick(menuTrigger);
+
+    const match = await waitForCondition(
+      () => {
+        const menus = getOpenMenus();
+        const ordered = [
+          ...menus.filter((m) => !beforeMenus.has(m)),
+          ...menus.filter((m) => beforeMenus.has(m)),
+        ];
+        for (const menu of ordered) {
+          const item = findBestElement(itemSpec, { root: menu });
+          if (item) return { menu, item };
+        }
+        return null;
+      },
+      { timeoutMs: 2000 }
+    );
+
+    if (!match) {
+      dispatchSyntheticKey('Escape', 'Escape', 27, document.activeElement || document.body);
+      return { ok: false, reason: 'thumb-menu-item-not-found' };
+    }
+
+    simulateClick(match.item);
+    return { ok: true, element: match.item, label: getPrimaryLabel(match.item) };
+  }
+
+  /**
+   * Setzt im geöffneten Stapel das aktuelle Foto als Top-Foto (`d`) oder behält nur dieses (`⇧+D`).
+   */
+  async function handleTopPick({ mode = 'setTopPick', autoConfirmDelete = true } = {}) {
     const keepOnly = mode === 'keepOnlyThis';
     const spec = keepOnly ? SELECTORS.keepOnlyThisBtn : SELECTORS.setTopPickBtn;
     let triggered = false;
@@ -1887,9 +2368,26 @@
     if (directBtn) {
       simulateClick(directBtn);
       triggered = true;
-    } else {
+    }
+
+    // Schritt 2: Thumbnail-Hover-Menü im aktiven Filmstrip-Element ausprobieren
+    if (!triggered) {
+      const strip = findOpenStackStrip();
+      if (strip && strip.items.length >= 2) {
+        const thumbRes = await openThumbnailMenuAndClick(strip, spec);
+        triggered = thumbRes.ok;
+      }
+    }
+
+    // Schritt 3: Globales Stapel-Optionsmenü / Weitere Optionen
+    if (!triggered) {
       const menuRes = await openMenuAndClick(SELECTORS.stackOptionsBtn, spec);
       triggered = menuRes.ok;
+    }
+
+    if (!triggered) {
+      const moreRes = await openMenuAndClick(SELECTORS.moreOptionsBtn, spec);
+      triggered = moreRes.ok;
     }
 
     if (!triggered) {
@@ -1912,13 +2410,14 @@
     if (!autoConfirmDelete) {
       return {
         ok: true,
-        message: '👑 „Nur dieses behalten“ – bitte bestätigen',
+        message: '👑 „Dieses behalten, Rest löschen“ – bitte bestätigen',
         tone: 'info',
       };
     }
 
     const findKeepConfirmBtn = (dialog) =>
-      findBestElement(SELECTORS.confirmKeepOnlyThisBtn, { root: dialog });
+      findBestElement(SELECTORS.confirmKeepOnlyThisBtn, { root: dialog }) ||
+      findDeleteConfirmButton(dialog);
 
     const targetDialog = await waitForCondition(
       () => {
@@ -1981,18 +2480,191 @@
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Bidirektionale Zoom-Erkennung & Umschaltung (Leertaste)
+  // ---------------------------------------------------------------------------
+
+  function resetZoomStateIfPathChanged() {
+    const curPath = String(window.location.pathname || '');
+    if (trackedZoomState.path !== curPath) {
+      trackedZoomState = { path: curPath, zoomed: false };
+    }
+  }
+
+  function getTransformScale(el) {
+    if (!el) return 1;
+    const tf = window.getComputedStyle(el)?.transform || el.style?.transform || '';
+    if (!tf || tf === 'none') return 1;
+    const mMatrix = tf.match(/matrix\(([^)]+)\)/i);
+    if (mMatrix) {
+      const parts = mMatrix[1].split(',').map((s) => parseFloat(s.trim()));
+      if (parts.length >= 4 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+        return Math.hypot(parts[0], parts[1]);
+      }
+    }
+    const mScale = tf.match(/scale(?:3d)?\(([^,)]+)/i);
+    if (mScale) {
+      const s = parseFloat(mScale[1]);
+      if (!Number.isNaN(s)) return s;
+    }
+    return 1;
+  }
+
+  function getViewportCenterPhotoElement() {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    if (typeof document.elementsFromPoint === 'function') {
+      const stack = document.elementsFromPoint(vw / 2, vh / 2) || [];
+      for (const el of stack) {
+        if (isExtensionElement(el)) continue;
+        if (el.closest('[role="dialog"], [role="menu"], nav, [role="navigation"]')) continue;
+        if (el.tagName === 'IMG' || el.tagName === 'CANVAS') return el;
+      }
+    }
+    return getMainViewerPhotoElement();
+  }
+
+  function hasVisualZoomSignal() {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const photo = getMainViewerPhotoElement();
+    const centerEl = getViewportCenterPhotoElement();
+
+    for (const target of [centerEl, photo]) {
+      if (!target) continue;
+      const cursor = String(window.getComputedStyle(target)?.cursor || target.style?.cursor || '').toLowerCase();
+      if (cursor.includes('zoom-out') || cursor === 'grab' || cursor === 'grabbing' || cursor === 'move') {
+        return true;
+      }
+    }
+
+    if (photo) {
+      const r = photo.getBoundingClientRect();
+      if (r.width > vw * 1.03 || r.height > vh * 1.03) return true;
+      if (getTransformScale(photo) > 1.05) return true;
+      if (photo.parentElement && getTransformScale(photo.parentElement) > 1.05) return true;
+    }
+
+    return false;
+  }
+
   /**
-   * Schaltet den Foto-Zoom um (Leertaste). Bei Videos wird die native Wiedergabe durchgereicht.
+   * Prüft über 4 Signale, ob das aktuelle Foto gerade herangezoomt ist.
    */
-  function toggleZoom() {
-    const zoomBtn = findBestElement(SELECTORS.zoomBtn);
-    if (zoomBtn) {
-      simulateClick(zoomBtn);
+  function isCurrentlyZoomed() {
+    resetZoomStateIfPathChanged();
+
+    const zoomInBtn = findBestElement(SELECTORS.zoomInBtn);
+    const zoomOutBtn = findBestElement(SELECTORS.zoomOutBtn);
+    const visualZoom = hasVisualZoomSignal();
+
+    // 1. Eindeutiger Zoom-Out-Button ohne Zoom-In-Button, oder Dual-Button mit Zoom-Zustand
+    if (zoomOutBtn && (!zoomInBtn || trackedZoomState.zoomed || visualZoom)) {
+      return true;
+    }
+
+    // 2./3. Cursor (`zoom-out`/`grab`) oder vergrößerte Bildabmessungen / CSS-Scale
+    if (visualZoom) {
+      return true;
+    }
+
+    // 4. Getrackter Zustand (außer ein einzelner Label-Flip-Button steht wieder auf „Heranzoomen“)
+    if (trackedZoomState.zoomed && !(zoomInBtn && !zoomOutBtn)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Synchroner Vorab-Check, ob die aktuelle Ansicht per Leertaste gezoomt werden kann.
+   */
+  function canZoomCurrentView() {
+    if (findBestElement(SELECTORS.zoomInBtn) || findBestElement(SELECTORS.zoomOutBtn)) {
+      return true;
+    }
+    if (hasVisibleMainVideo()) {
+      return false;
+    }
+    return Boolean(getMainViewerPhotoElement());
+  }
+
+  /**
+   * Schaltet den Foto-Zoom zuverlässig in BEIDE Richtungen um (Leertaste: rein ↔ raus).
+   * Bei Videos wird die native Wiedergabe durchgereicht.
+   */
+  async function toggleZoom() {
+    resetZoomStateIfPathChanged();
+
+    const zoomInBtn = findBestElement(SELECTORS.zoomInBtn);
+    const zoomOutBtn = findBestElement(SELECTORS.zoomOutBtn);
+
+    if (isCurrentlyZoomed()) {
+      let detail = 'zoom-out';
+
+      // 1. Zoom-Out-Button (unterstützt Einzel-Flip-Button & mehrstufige `-`-Buttons)
+      if (zoomOutBtn) {
+        const hadZoomIn = Boolean(zoomInBtn);
+        for (let step = 0; step < 5; step++) {
+          const btn = findBestElement(SELECTORS.zoomOutBtn);
+          if (!btn) break;
+          simulateClick(btn);
+          detail = getPrimaryLabel(btn);
+
+          await new Promise((r) => setTimeout(r, 90));
+
+          const nextOut = findBestElement(SELECTORS.zoomOutBtn);
+          if (!nextOut) break; // Label wechselte zurück auf „Heranzoomen“
+          if (hadZoomIn && !hasVisualZoomSignal()) break; // Dual-Button ohne erkennbaren Rest-Zoom
+          if (!hasVisualZoomSignal() && !findBestElement(SELECTORS.zoomInBtn)) {
+            // Einmal geklickt und kein visuelles Zoom-Signal mehr
+            break;
+          }
+        }
+      }
+
+      // 2. Falls noch gezoomt (oder kein Zoom-Out-Button vorhanden): Klick / Doppelklick am geklammerten Zentrum
+      const stillVisuallyZoomed = hasVisualZoomSignal();
+      if (!zoomOutBtn || stillVisuallyZoomed) {
+        const target = getViewportCenterPhotoElement() || getMainViewerPhotoElement();
+        if (target) {
+          const cursor = String(window.getComputedStyle(target)?.cursor || target.style?.cursor || '').toLowerCase();
+          if (cursor.includes('zoom-out')) {
+            simulateClick(target);
+            detail = 'cursor-zoom-out';
+          } else {
+            simulateDoubleClick(target);
+            detail = 'dblclick-zoom-out';
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+
+      // 3. Letzter Fallback: natives Google-Fotos-Minus-Kürzel senden, falls noch sichtbar gezoomt
+      for (let i = 0; i < 3 && hasVisualZoomSignal(); i++) {
+        dispatchSyntheticKey('-', 'Minus', 189, document.body);
+        detail = 'minus-key-zoom-out';
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      trackedZoomState = { path: String(window.location.pathname || ''), zoomed: false };
       return {
         ok: true,
-        message: '🔍 Zoom umgeschaltet',
+        message: '🔍 Zoom zurückgesetzt',
         tone: 'info',
-        detail: getPrimaryLabel(zoomBtn),
+        detail,
+      };
+    }
+
+    // Zoom IN
+    if (zoomInBtn) {
+      simulateClick(zoomInBtn);
+      trackedZoomState = { path: String(window.location.pathname || ''), zoomed: true };
+      return {
+        ok: true,
+        message: '🔍 Herangezoomt',
+        tone: 'info',
+        detail: getPrimaryLabel(zoomInBtn),
       };
     }
 
@@ -2005,26 +2677,20 @@
       };
     }
 
-    // Fallback: größtes sichtbares Foto-<img> doppelt klicken
-    const imgs = Array.from(document.querySelectorAll('img')).filter((img) => {
-      if (!isElementUsable(img)) return false;
-      const r = img.getBoundingClientRect();
-      return r.width > 200 && r.height > 200;
-    });
-
-    imgs.sort((a, b) => {
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      return rb.width * rb.height - ra.width * ra.height;
-    });
-
-    if (imgs.length > 0) {
-      simulateDoubleClick(imgs[0]);
+    const photo = getMainViewerPhotoElement();
+    if (photo) {
+      const cursor = String(window.getComputedStyle(photo)?.cursor || photo.style?.cursor || '').toLowerCase();
+      if (cursor.includes('zoom-in')) {
+        simulateClick(photo);
+      } else {
+        simulateDoubleClick(photo);
+      }
+      trackedZoomState = { path: String(window.location.pathname || ''), zoomed: true };
       return {
         ok: true,
-        message: '🔍 Zoom umgeschaltet',
+        message: '🔍 Herangezoomt',
         tone: 'info',
-        detail: 'img-dblclick',
+        detail: cursor.includes('zoom-in') ? 'cursor-zoom-in' : 'photo-dblclick-in',
       };
     }
 
@@ -2099,6 +2765,9 @@
     hasOpenGoogleDialog,
     isPhotoView,
     hasVisibleMainVideo,
+    hasPhotoStack,
+    isCurrentlyZoomed,
+    canZoomCurrentView,
     navigatePhoto,
     deletePhoto,
     confirmOpenDeleteDialog,

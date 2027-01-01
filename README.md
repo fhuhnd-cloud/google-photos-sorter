@@ -28,29 +28,28 @@ Eine schlanke **Chrome-Erweiterung (Manifest V3)** für ultraschnelles Aussortie
 
 | Taste(n) | Aktion |
 | --- | --- |
-| `A` / `←` | Vorheriges Foto |
-| `D` / `→` | Nächstes Foto |
-| `X` / `Entf` / `⌫` | Foto in den Papierkorb verschieben (Rückfrage wird standardmäßig übersprungen) |
-| `F` | Als Favorit markieren / aus Favoriten entfernen |
-| `E` / `V` | Archivieren (direkt oder über „Weitere Optionen → Archivieren“) |
-| `L` / `M` | „Zum Album hinzufügen“-Dialog öffnen (mit `↑`/`↓` wählen, `Enter` bestätigen) |
-| `S` / `⇧+S` | Foto-Stapel (Stack) öffnen bzw. vorwärts / rückwärts durchwechseln |
-| `T` | Im Stapel als **Top-Foto festlegen** (oder **Nur dieses behalten**, im Popup wählbar) |
+| `←` / `→` | Vorheriges / Nächstes Foto |
+| `↑` / `↓` | Foto-Stapel (Stack) öffnen bzw. durch Fotos im Stapel navigieren |
+| `d` | Aktuelles Foto als **Top-Foto** des Stapels festlegen |
+| `⇧+D` (großes `D`) | Alle anderen Fotos im Stapel löschen (**nur dieses behalten**) |
+| `a` | „Zum Album hinzufügen“-Dialog öffnen (mit `↑`/`↓` wählen, `Enter` bestätigen) |
+| `s` | Archivieren (direkt oder über „Weitere Optionen → Archivieren“) |
+| `f` | Als Favorit markieren / aus Favoriten entfernen |
+| `Entf` / `⌫` | Foto ohne Rückfrage in den Papierkorb verschieben |
 | `Z` / `Strg+Z` | „Rückgängig“-Button im Google-Fotos-Snackbar anklicken |
-| `Leertaste` | Zoom umschalten (bei Videos wird Play/Pause nativ durchgereicht) |
+| `Leertaste` | Zoom umschalten (Rein- und Rauszoomen; bei Videos Play/Pause nativ) |
 | `?` | Kompaktes Shortcut-Overlay (HUD) ein- / ausblenden |
 
-> **Hinweis zu `L` / `M` (Zum Album hinzufügen):** In jedem geöffneten Album-Dialog oder -Menü (auch manuell geöffnet oder mit eigenem Suchfeld) kannst du direkt mit `↑`/`↓` (bzw. `Pos1`/`Ende`) durch die Einträge navigieren und mit `Enter` bestätigen. Falls Google Fotos kein eigenes Suchfeld anzeigt, blendet die Erweiterung automatisch eine Schnellfilter-Leiste ein.
+> **Hinweis zu `a` (Zum Album hinzufügen):** In jedem geöffneten Album-Dialog oder -Menü (auch manuell geöffnet oder mit eigenem Suchfeld) kannst du direkt mit `↑`/`↓` (bzw. `Pos1`/`Ende`) durch die Einträge navigieren und mit `Enter` bestätigen. Falls Google Fotos kein eigenes Suchfeld anzeigt, blendet die Erweiterung automatisch eine Schnellfilter-Leiste ein.
+
+> **Hinweis zu Foto-Stapeln (`↑`/`↓`, `d`, `⇧+D`):** Erkennt sowohl semantische Stapel-Leisten als auch den visuellen Filmstreifen am unteren Bildschirmrand (inkl. Hover-Menü pro Thumbnail).
 
 ---
 
 ## Einstellungen im Popup
 
 - **Erweiterung aktiv:** Pausiert oder aktiviert alle Shortcuts mit einem Klick.
-- **Lösch-Bestätigung automatisch klicken:** Standardmäßig **aktiv** – überspringt die Rückfrage „In Papierkorb verschieben“ bei `X` / `Entf` / `⌫` (und bei `T` im Modus „Nur dieses behalten“ ebenfalls). Auf Wunsch im Popup abschaltbar.
-- **Taste `T` im Foto-Stapel:** Wähle zwischen:
-  - *Als Top-Foto festlegen* (markiert nur das Favoritenbild im Stapel),
-  - *Nur dieses behalten* (räumt die übrigen Fotos im Stapel auf).
+- **Lösch-Bestätigung automatisch klicken:** Standardmäßig **aktiv** – überspringt Rückfragen bei `Entf` / `⌫` sowie bei `⇧+D` („Dieses behalten, Rest löschen“). Auf Wunsch im Popup abschaltbar.
 - **Status-Badge unten rechts anzeigen:** Blendet das kleine `Keyboard Pro: AN`-Badge auf Wunsch aus.
 - **Debug-Modus (DevTools-Konsole):** Protokolliert Aktionen und automatisch gefundene `aria-label`s, sobald eine Aktion fehlschlägt.
 

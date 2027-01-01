@@ -17,7 +17,6 @@
   const DEFAULT_SETTINGS = {
     enabled: true,
     autoConfirmDelete: true,
-    topPickMode: 'setTopPick', // 'setTopPick' | 'keepOnlyThis'
     showBadge: true,
     debugMode: false,
   };
@@ -183,28 +182,27 @@
     {
       title: 'Navigation & Ansicht',
       items: [
-        { keys: ['A', '←'], desc: 'Vorheriges Foto' },
-        { keys: ['D', '→'], desc: 'Nächstes Foto' },
-        { keys: ['Leertaste'], desc: 'Zoom umschalten (Video: Play/Pause)' },
+        { keys: ['←', '→'], desc: 'Vorheriges / Nächstes Foto' },
+        { keys: ['Leertaste'], desc: 'Zoom umschalten (rein / raus)' },
         { keys: ['?'], desc: 'Diese Übersicht ein-/ausblenden' },
       ],
     },
     {
       title: 'Aussortieren & Organisieren',
       items: [
-        { keys: ['X', 'Entf', '⌫'], desc: 'In Papierkorb verschieben' },
-        { keys: ['F'], desc: 'Als Favorit markieren / entfernen' },
-        { keys: ['E', 'V'], desc: 'Archivieren / Aus Archiv entfernen' },
-        { keys: ['L', 'M'], desc: 'Zum Album hinzufügen (↑↓ + Enter)' },
+        { keys: ['a'], desc: 'Zu Album hinzufügen (↑↓ + Enter)' },
+        { keys: ['s'], desc: 'Archivieren / Aus Archiv entfernen' },
+        { keys: ['f'], desc: 'Als Favorit markieren / entfernen' },
+        { keys: ['Entf', '⌫'], desc: 'Löschen (ohne Nachfrage)' },
         { keys: ['Z', 'Strg+Z'], desc: 'Rückgängig (Snackbar)' },
       ],
     },
     {
       title: 'Foto-Stapel (Stacks)',
       items: [
-        { keys: ['S'], desc: 'Stapel öffnen / nächstes Foto' },
-        { keys: ['⇧', 'S'], desc: 'Vorheriges Foto im Stapel' },
-        { keys: ['T'], desc: 'Top-Foto setzen / Nur dieses behalten' },
+        { keys: ['↑', '↓'], desc: 'Durch Stapel navigieren' },
+        { keys: ['d'], desc: 'Als Top-Foto festlegen' },
+        { keys: ['⇧', 'D'], desc: 'Nur dieses behalten, Rest löschen' },
       ],
     },
   ];
@@ -471,7 +469,7 @@
           active: settings.autoConfirmDelete,
         },
         {
-          label: settings.topPickMode === 'keepOnlyThis' ? 'Taste T: Nur dieses behalten' : 'Taste T: Top-Foto setzen',
+          label: 'd: Top-Foto · ⇧+D: Rest löschen',
           active: true,
         },
         {
@@ -660,13 +658,13 @@
     if (inputFocused) return;
 
     // Bei geöffnetem Google-Fotos-Dialog alle Foto-Shortcuts pausieren
-    // (Ausnahme: erneutes Drücken von Löschen bestätigt einen bereits offenen Lösch-Dialog bei aktivem Auto-Löschen)
+    // (Ausnahme: erneutes Drücken von Entf / Backspace bestätigt einen bereits offenen Lösch-Dialog)
     if (actions.hasOpenGoogleDialog()) {
       if (
         settings.autoConfirmDelete &&
         !hasCtrlOrMeta &&
         !hasAlt &&
-        ((key === 'x' && !event.shiftKey) || event.key === 'Delete' || event.key === 'Backspace')
+        (event.key === 'Delete' || event.key === 'Backspace')
       ) {
         if (event.repeat) return;
         consume(event);
@@ -686,25 +684,7 @@
     // Andere Strg-/Cmd-/Alt-Kombinationen nicht abfangen (z. B. Strg+C, Strg+F, Strg+W)
     if (hasCtrlOrMeta || hasAlt) return;
 
-    // Navigation: A / D (und optional subtiler Toast bei nativen Pfeiltasten)
-    if (key === 'a' && !event.shiftKey) {
-      consume(event);
-      const now = Date.now();
-      if (now - lastNavAt < 80) return;
-      lastNavAt = now;
-      runAction('prevPhoto', () => actions.navigatePhoto('prev'));
-      return;
-    }
-
-    if (key === 'd' && !event.shiftKey) {
-      consume(event);
-      const now = Date.now();
-      if (now - lastNavAt < 80) return;
-      lastNavAt = now;
-      runAction('nextPhoto', () => actions.navigatePhoto('next'));
-      return;
-    }
-
+    // Navigation: Pfeil links / rechts (native Google-Fotos-Navigation unverändert durchlassen)
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.shiftKey) {
       if (actions.isPhotoView()) {
         const now = Date.now();
@@ -713,11 +693,54 @@
           showToast(event.key === 'ArrowLeft' ? '◀ Vorheriges Foto' : '▶ Nächstes Foto', 'info');
         }
       }
-      return; // Native Google-Fotos-Navigation unverändert durchlassen
+      return;
     }
 
-    // Löschen: X / Entf / Backspace
-    if ((key === 'x' && !event.shiftKey) || event.key === 'Delete' || event.key === 'Backspace') {
+    // Foto-Stapel navigieren / öffnen: Pfeil oben / unten
+    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey) {
+      if (!actions.isPhotoView()) {
+        return; // In der Rasteransicht nativ scrollen
+      }
+      if (!actions.hasPhotoStack() && actions.isCurrentlyZoomed()) {
+        return; // In einem gezoomten Einzelfoto nativ verschieben
+      }
+      consume(event);
+      if (event.repeat) {
+        const now = Date.now();
+        if (now - lastNavAt < 100) return;
+        lastNavAt = now;
+      }
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      runAction('openOrCycleStack', () => actions.openOrCycleStack(direction));
+      return;
+    }
+
+    // Zu Album hinzufügen: a
+    if (key === 'a' && !event.shiftKey) {
+      if (event.repeat) return;
+      consume(event);
+      runAction('openAddToAlbum', () => actions.openAddToAlbum(), { lock: true });
+      return;
+    }
+
+    // Archivieren: s
+    if (key === 's' && !event.shiftKey) {
+      if (event.repeat) return;
+      consume(event);
+      runAction('archivePhoto', () => actions.archivePhoto(), { lock: true });
+      return;
+    }
+
+    // Favorit: f
+    if (key === 'f' && !event.shiftKey) {
+      if (event.repeat) return;
+      consume(event);
+      runAction('toggleFavorite', () => actions.toggleFavorite());
+      return;
+    }
+
+    // Löschen (ohne Nachfrage): Entf / Backspace
+    if (event.key === 'Delete' || event.key === 'Backspace') {
       if (event.repeat) return;
       consume(event);
       runAction(
@@ -728,48 +751,15 @@
       return;
     }
 
-    // Favorit: F
-    if (key === 'f' && !event.shiftKey) {
-      if (event.repeat) return;
-      consume(event);
-      runAction('toggleFavorite', () => actions.toggleFavorite());
-      return;
-    }
-
-    // Archivieren: E oder V
-    if ((key === 'e' || key === 'v') && !event.shiftKey) {
-      if (event.repeat) return;
-      consume(event);
-      runAction('archivePhoto', () => actions.archivePhoto(), { lock: true });
-      return;
-    }
-
-    // Zum Album hinzufügen: L oder M
-    if ((key === 'l' || key === 'm') && !event.shiftKey) {
-      if (event.repeat) return;
-      consume(event);
-      runAction('openAddToAlbum', () => actions.openAddToAlbum(), { lock: true });
-      return;
-    }
-
-    // Foto-Stapel öffnen / durchwechseln: S (vorwärts) / Shift+S (rückwärts)
-    if (key === 's') {
-      if (event.repeat) return;
-      consume(event);
-      const direction = event.shiftKey ? -1 : 1;
-      runAction('openOrCycleStack', () => actions.openOrCycleStack(direction));
-      return;
-    }
-
-    // Top-Foto festlegen / Nur dieses behalten: T
-    if (key === 't' && !event.shiftKey) {
+    // Top-Foto eines Stapels festlegen: d (ohne Shift)
+    if (key === 'd' && !event.shiftKey) {
       if (event.repeat) return;
       consume(event);
       runAction(
-        'handleTopPick',
+        'setTopPick',
         () =>
           actions.handleTopPick({
-            mode: settings.topPickMode,
+            mode: 'setTopPick',
             autoConfirmDelete: settings.autoConfirmDelete,
           }),
         { lock: true }
@@ -777,21 +767,33 @@
       return;
     }
 
-    // Zoom umschalten: Leertaste (bei Videos nativ für Play/Pause durchlassen)
+    // Alle anderen Fotos des Stapels löschen, nur dieses behalten: D (mit Shift — überschreibt Shift+D Download)
+    if (key === 'd' && event.shiftKey) {
+      if (event.repeat) return;
+      consume(event);
+      runAction(
+        'keepOnlyThis',
+        () =>
+          actions.handleTopPick({
+            mode: 'keepOnlyThis',
+            autoConfirmDelete: settings.autoConfirmDelete,
+          }),
+        { lock: true }
+      );
+      return;
+    }
+
+    // Zoom umschalten: Leertaste (rein & raus; bei Videos Play/Pause nativ durchlassen)
     if ((code === 'Space' || event.key === ' ') && !event.shiftKey) {
       if (event.repeat) return;
-      const result = actions.toggleZoom();
-      if (result.passthrough) {
+      if (!actions.canZoomCurrentView()) {
         if (actions.hasVisibleMainVideo()) {
-          showToast(result.message, 'info');
+          showToast('⏯ Video-Wiedergabe', 'info');
         }
-        return; // Nicht blockieren, damit Video-Play/Pause nativ funktioniert
+        return;
       }
       consume(event);
-      showToast(result.message, result.tone || 'info');
-      if (settings.debugMode) {
-        console.log('[Keyboard Pro DEBUG] Aktion „toggleZoom“ →', result);
-      }
+      runAction('toggleZoom', () => actions.toggleZoom(), { lock: true });
     }
   }
 

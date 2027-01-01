@@ -950,36 +950,61 @@
     const wasOpen = Boolean(dupDialogEl?.open);
     if (wasOpen) {
       dupDialogEl.close();
+      await new Promise((r) => setTimeout(r, 100));
     }
 
+    // Von unten nach oben löschen, damit sich Scroll-Offsets oberer Fotos nicht verschieben
+    const orderedTargets = [...targets].sort((a, b) => (b.scrollTop || 0) - (a.scrollTop || 0));
     const deletedIds = new Set();
+    const failedReasons = [];
     let failed = 0;
 
     try {
-      for (let i = 0; i < targets.length; i++) {
-        const target = targets[i];
-        showToast(`🗑 ${labelPrefix} ${i + 1}/${targets.length}…`, 'info');
+      for (let i = 0; i < orderedTargets.length; i++) {
+        const target = orderedTargets[i];
+        showToast(`🗑 ${labelPrefix} ${i + 1}/${orderedTargets.length}…`, 'info');
         const res = await actions.deleteGridPhotoById(target.photoId, {
           href: target.href,
           scrollTop: target.scrollTop,
-          autoConfirm: settings.autoConfirmDelete,
+          autoConfirm: true,
         });
         if (res?.ok) {
           deletedIds.add(target.photoId);
         } else {
           failed++;
+          failedReasons.push(res?.detail || res?.message || 'unbekannt');
         }
-        await new Promise((r) => setTimeout(r, 120));
+        await new Promise((r) => setTimeout(r, 150));
       }
 
       removeDeletedFromState(deletedIds);
 
-      if (deletedIds.size > 0 && failed === 0) {
-        showToast(`🗑 ${deletedIds.size} Foto(s) in Papierkorb verschoben`, 'success');
+      if (failed > 0) {
+        const firstReason = failedReasons[0] || 'unbekannt';
+        console.warn('[Keyboard Pro] Duplikat-Löschen fehlgeschlagen:', {
+          deleted: deletedIds.size,
+          failed,
+          reasons: failedReasons.slice(0, 5),
+        });
+        dupState.lastStatusText =
+          deletedIds.size > 0
+            ? `${deletedIds.size} verschoben, ${failed} fehlgeschlagen (${firstReason})`
+            : `Löschen fehlgeschlagen (${firstReason}) — DevTools-Konsole prüfen`;
+        if (dupElements?.statusText) {
+          dupElements.statusText.textContent = dupState.lastStatusText;
+        }
+        showToast(
+          deletedIds.size > 0
+            ? `⚠️ ${deletedIds.size} gelöscht, ${failed} fehlgeschlagen (${firstReason})`
+            : `⚠️ Löschen fehlgeschlagen (${firstReason})`,
+          'warning'
+        );
       } else if (deletedIds.size > 0) {
-        showToast(`⚠️ ${deletedIds.size} verschoben, ${failed} fehlgeschlagen`, 'warning');
-      } else {
-        showToast('⚠️ Löschen fehlgeschlagen (Debug-Modus prüfen)', 'warning');
+        dupState.lastStatusText = `${deletedIds.size} Foto(s) verifiziert in den Papierkorb verschoben.`;
+        if (dupElements?.statusText) {
+          dupElements.statusText.textContent = dupState.lastStatusText;
+        }
+        showToast(`🗑 ${deletedIds.size} Foto(s) in Papierkorb verschoben`, 'success');
       }
     } finally {
       dupState.deleting = false;

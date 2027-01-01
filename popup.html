@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Google Photos Keyboard Pro</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="icons/icon-48.png" width="32" height="32" alt="Google Photos Keyboard Pro Logo" class="logo">
+      <div class="brand-text">
+        <h1 class="title">Keyboard Pro</h1>
+        <p class="subtitle">Google Fotos · v1.0.0</p>
+      </div>
+    </div>
+    <span id="tab-status" class="tab-status" data-connected="false">Kein Fotos-Tab</span>
+  </header>
+
+  <main class="content">
+    <section class="card master-card" aria-label="Erweiterungsstatus">
+      <label class="switch-row" for="opt-enabled">
+        <span class="row-copy">
+          <span class="row-title">Erweiterung aktiv</span>
+          <span class="row-desc" id="master-desc">Tastenkürzel sind auf photos.google.com aktiv</span>
+        </span>
+        <input id="opt-enabled" class="switch" type="checkbox" role="switch" checked>
+      </label>
+    </section>
+
+    <section class="card" aria-label="Verhalten und Optionen">
+      <label class="switch-row" for="opt-auto-delete">
+        <span class="row-copy">
+          <span class="row-title">Lösch-Bestätigung automatisch klicken</span>
+          <span class="row-desc">Bestätigt „In Papierkorb verschieben“ automatisch bei <kbd>X</kbd> / <kbd>Entf</kbd></span>
+        </span>
+        <input id="opt-auto-delete" class="switch" type="checkbox" role="switch">
+      </label>
+
+      <div class="divider" role="separator"></div>
+
+      <fieldset class="radio-group">
+        <legend class="row-title">Taste <kbd>T</kbd> im Foto-Stapel</legend>
+        <div class="radio-options">
+          <label class="radio-card" for="top-mode-set">
+            <input id="top-mode-set" type="radio" name="topPickMode" value="setTopPick" checked>
+            <span class="radio-copy">
+              <span class="radio-title">Als Top-Foto festlegen</span>
+              <span class="radio-desc">Nur markieren, alle anderen Fotos behalten</span>
+            </span>
+          </label>
+          <label class="radio-card" for="top-mode-keep">
+            <input id="top-mode-keep" type="radio" name="topPickMode" value="keepOnlyThis">
+            <span class="radio-copy">
+              <span class="radio-title">Nur dieses behalten</span>
+              <span class="radio-desc">Übrige Fotos im Stapel aufräumen / löschen</span>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="divider" role="separator"></div>
+
+      <label class="switch-row" for="opt-show-badge">
+        <span class="row-copy">
+          <span class="row-title">Status-Badge unten rechts anzeigen</span>
+          <span class="row-desc">Kompakte Anzeige „Keyboard Pro: AN“</span>
+        </span>
+        <input id="opt-show-badge" class="switch" type="checkbox" role="switch" checked>
+      </label>
+
+      <div class="divider" role="separator"></div>
+
+      <div class="debug-block">
+        <label class="switch-row" for="opt-debug-mode">
+          <span class="row-copy">
+            <span class="row-title">Debug-Modus (DevTools-Konsole)</span>
+            <span class="row-desc">Loggt gefundene <code>aria-label</code>s bei Fehlern &amp; Aktionen</span>
+          </span>
+          <input id="opt-debug-mode" class="switch" type="checkbox" role="switch">
+        </label>
+        <button id="btn-scan-labels" type="button" class="btn btn-secondary" disabled>
+          Labels im Tab scannen
+        </button>
+      </div>
+    </section>
+
+    <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
+  </main>
+
+  <footer class="footer">
+    <button id="btn-toggle-hud" type="button" class="btn btn-primary" disabled>
+      Shortcut-Übersicht (?) anzeigen
+    </button>
+    <p class="footer-hint">Lokal im Browser · keine API · kein Tracking</p>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

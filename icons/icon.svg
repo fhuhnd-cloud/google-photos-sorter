@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Google Photos Keyboard Pro">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b1d26"/>
+      <stop offset="100%" stop-color="#0f1014"/>
+    </linearGradient>
+    <linearGradient id="keycap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2a2d3a"/>
+      <stop offset="100%" stop-color="#1c1e28"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4285F4"/>
+      <stop offset="33%" stop-color="#EA4335"/>
+      <stop offset="66%" stop-color="#FBBC05"/>
+      <stop offset="100%" stop-color="#34A853"/>
+    </linearGradient>
+  </defs>
+  <!-- Background rounded square -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <!-- Subtle 4-color accent ring -->
+  <rect x="9" y="9" width="110" height="110" rx="23" fill="none" stroke="url(#accent)" stroke-width="5" opacity="0.92"/>
+  <!-- Four tiny Google Photos palette dots at top -->
+  <circle cx="46" cy="26" r="4" fill="#4285F4"/>
+  <circle cx="58" cy="26" r="4" fill="#EA4335"/>
+  <circle cx="70" cy="26" r="4" fill="#FBBC05"/>
+  <circle cx="82" cy="26" r="4" fill="#34A853"/>
+  <!-- Keycap shadow/base -->
+  <rect x="26" y="40" width="76" height="66" rx="14" fill="#090a0d"/>
+  <!-- Keycap top surface -->
+  <rect x="26" y="36" width="76" height="62" rx="14" fill="url(#keycap)" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2.5"/>
+  <!-- Top inner highlight -->
+  <path d="M40 40 H88" stroke="#ffffff" stroke-opacity="0.28" stroke-width="2" stroke-linecap="round"/>
+  <!-- Crisp geometric K -->
+  <path d="M51 51 V83 M77 51 L55 67 L77 83" fill="none" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

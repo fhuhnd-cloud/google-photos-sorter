@@ -3385,6 +3385,25 @@
       cur = cur.parentElement;
     }
 
+    const candidates = Array.from(document.querySelectorAll('main, [role="main"], section, div'));
+    let bestContainer = null;
+    let bestScrollHeight = 0;
+    for (const el of candidates) {
+      if (isExtensionElement(el) || isNavElement(el)) continue;
+      if (el.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
+      const style = window.getComputedStyle(el);
+      const oy = String(style?.overflowY || '');
+      if (
+        (oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+        el.scrollHeight > el.clientHeight + 40 &&
+        el.scrollHeight > bestScrollHeight
+      ) {
+        bestScrollHeight = el.scrollHeight;
+        bestContainer = el;
+      }
+    }
+    if (bestContainer) return bestContainer;
+
     return document.scrollingElement || document.documentElement || document.body;
   }
 
@@ -3417,6 +3436,8 @@
   function collectVisibleGridPhotos(scrollContainer) {
     const sc = scrollContainer || findGridScrollContainer();
     const scrollTop = sc ? sc.scrollTop || 0 : 0;
+    const maxTop = sc ? Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0)) : 0;
+    const scrollRatio = maxTop > 0 ? Math.min(1, Math.max(0, scrollTop / maxTop)) : 0;
     const links = Array.from(document.querySelectorAll('a[href*="/photo/"]'));
     const results = [];
     const seenIds = new Set();
@@ -3455,6 +3476,7 @@
         ariaLabel,
         sectionDate,
         scrollTop,
+        scrollRatio,
       });
     }
 
@@ -3679,47 +3701,169 @@
     }
   }
 
-  async function findGridTileWithScroll(photoId, scrollTop) {
+  function scrollContainerTo(sc, targetTop) {
+    if (!sc) return;
+    sc.scrollTop = targetTop;
+    sc.dispatchEvent?.(new Event('scroll'));
+    if (sc === document.scrollingElement || sc === document.documentElement || sc === document.body) {
+      window.dispatchEvent?.(new Event('scroll'));
+    }
+    if (typeof WheelEvent === 'function') {
+      try {
+        sc.dispatchEvent?.(new WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true }));
+      } catch (_) {
+        // Ignorieren in eingeschränkten Test-Umgebungen
+      }
+    }
+  }
+
+  function getMountedGridTimestampRange() {
+    const parser = globalThis.GPKPDuplicates?.parseGooglePhotosTimestamp;
+    if (typeof parser !== 'function') return null;
+
+    const links = Array.from(document.querySelectorAll('a[href*="/photo/"]'));
+    let minTs = Infinity;
+    let maxTs = -Infinity;
+    let count = 0;
+
+    for (const tile of links) {
+      if (count >= 40) break;
+      if (isExtensionElement(tile) || isNavElement(tile)) continue;
+      if (tile.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
+      if (!isElementUsable(tile, { ignoreViewport: true })) continue;
+
+      const ariaLabel =
+        tile.getAttribute('aria-label') ||
+        tile.querySelector('img')?.getAttribute('aria-label') ||
+        tile.closest('[aria-label]')?.getAttribute('aria-label') ||
+        '';
+      const sectionDate = findNearestSectionDate(tile);
+      const parsed = parser(ariaLabel, sectionDate);
+      if (parsed?.timestampMs !== null && parsed?.timestampMs !== undefined) {
+        if (parsed.timestampMs < minTs) minTs = parsed.timestampMs;
+        if (parsed.timestampMs > maxTs) maxTs = parsed.timestampMs;
+        count++;
+      }
+    }
+
+    return count > 0 ? { minTs, maxTs, count } : null;
+  }
+
+  async function binarySearchGridByTimestamp(sc, photoId, targetTimestampMs, { signal } = {}) {
+    if (!sc || targetTimestampMs === null || targetTimestampMs === undefined) return null;
+    const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+    if (maxTop <= 0) return findGridTileLink(photoId);
+
+    const stepPx = Math.max(400, Math.round((sc.clientHeight || window.innerHeight || 800) * 0.8));
+    let lo = 0;
+    let hi = maxTop;
+
+    for (let iter = 0; iter < 12 && !signal?.aborted && hi - lo > stepPx * 0.75; iter++) {
+      const mid = Math.round((lo + hi) / 2);
+      scrollContainerTo(sc, mid);
+      const hit = await waitForCondition(() => findGridTileLink(photoId), {
+        timeoutMs: 550,
+        pollMs: 50,
+        signal,
+      });
+      if (hit) return hit;
+
+      const range = getMountedGridTimestampRange();
+      if (!range) break;
+
+      // Google Fotos sortiert absteigend: oben = neuer (größerer Zeitstempel), unten = älter
+      if (targetTimestampMs > range.maxTs) {
+        hi = mid;
+      } else if (targetTimestampMs < range.minTs) {
+        lo = mid;
+      } else {
+        const probeDeltas = [-stepPx, stepPx, -stepPx * 2, stepPx * 2, -stepPx * 3, stepPx * 3];
+        for (const d of probeDeltas) {
+          if (signal?.aborted) break;
+          const top = Math.min(maxTop, Math.max(0, mid + d));
+          scrollContainerTo(sc, top);
+          const nearHit = await waitForCondition(() => findGridTileLink(photoId), {
+            timeoutMs: 450,
+            pollMs: 50,
+            signal,
+          });
+          if (nearHit) return nearHit;
+        }
+        break;
+      }
+    }
+
+    for (const edge of [lo, hi]) {
+      if (signal?.aborted) break;
+      scrollContainerTo(sc, Math.min(maxTop, Math.max(0, edge)));
+      const edgeHit = await waitForCondition(() => findGridTileLink(photoId), {
+        timeoutMs: 450,
+        pollMs: 50,
+        signal,
+      });
+      if (edgeHit) return edgeHit;
+    }
+
+    return null;
+  }
+
+  async function findGridTileWithScroll(
+    photoId,
+    scrollTop,
+    { scrollRatio = null, timestampMs = null, scrollContainer = null, signal } = {}
+  ) {
     let tile = findGridTileLink(photoId);
-    if (!tile && scrollTop !== null && scrollTop !== undefined) {
-      const sc = findGridScrollContainer();
-      const deltas = [0, -450, 450, -1000, 1000, -2000, 2000];
-      const offsets = [];
-      const seenOffsets = new Set();
-      for (const delta of deltas) {
-        const clamped = Math.max(0, scrollTop + delta);
-        if (!seenOffsets.has(clamped)) {
-          seenOffsets.add(clamped);
-          offsets.push(clamped);
+    if (!tile && !signal?.aborted) {
+      const sc =
+        scrollContainer &&
+        scrollContainer.isConnected &&
+        scrollContainer.scrollHeight > scrollContainer.clientHeight + 40
+          ? scrollContainer
+          : findGridScrollContainer();
+      const maxTop = sc ? Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0)) : 0;
+
+      const anchors = [];
+      if (scrollTop !== null && scrollTop !== undefined && Number.isFinite(scrollTop)) {
+        anchors.push(scrollTop);
+      }
+      if (scrollRatio !== null && scrollRatio !== undefined && Number.isFinite(scrollRatio) && maxTop > 0) {
+        anchors.push(Math.round(scrollRatio * maxTop));
+      }
+
+      if (anchors.length > 0 && sc) {
+        const offsets = [];
+        const seenOffsets = new Set();
+        const addOffset = (val) => {
+          const clamped = maxTop > 0 ? Math.min(maxTop, Math.max(0, Math.round(val))) : Math.max(0, Math.round(val));
+          if (!seenOffsets.has(clamped)) {
+            seenOffsets.add(clamped);
+            offsets.push(clamped);
+          }
+        };
+
+        for (const a of anchors) addOffset(a);
+        const deltas = [-450, 450, -1000, 1000, -2000, 2000];
+        for (const d of deltas) addOffset(anchors[0] + d);
+
+        for (let idx = 0; idx < offsets.length && !signal?.aborted; idx++) {
+          scrollContainerTo(sc, offsets[idx]);
+          tile = await waitForCondition(() => findGridTileLink(photoId), {
+            timeoutMs: idx === 0 ? 900 : 500,
+            pollMs: 60,
+            signal,
+          });
+          if (tile) break;
         }
       }
-      for (let idx = 0; idx < offsets.length; idx++) {
-        const targetTop = offsets[idx];
-        if (sc) {
-          sc.scrollTop = targetTop;
-          sc.dispatchEvent?.(new Event('scroll'));
-          if (sc === document.scrollingElement || sc === document.documentElement || sc === document.body) {
-            window.dispatchEvent?.(new Event('scroll'));
-          }
-          if (typeof WheelEvent === 'function') {
-            try {
-              sc.dispatchEvent?.(new WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true }));
-            } catch (_) {
-              // Ignorieren in eingeschränkten Test-Umgebungen
-            }
-          }
-        }
-        tile = await waitForCondition(() => findGridTileLink(photoId), {
-          timeoutMs: idx === 0 ? 1100 : 650,
-          pollMs: 60,
-        });
-        if (tile) break;
+
+      if (!tile && timestampMs !== null && timestampMs !== undefined && !signal?.aborted) {
+        tile = await binarySearchGridByTimestamp(sc, photoId, timestampMs, { signal });
       }
     }
 
     if (tile) {
       tile.scrollIntoView?.({ block: 'center' });
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 100));
       tile = findGridTileLink(photoId) || tile;
     }
     return tile || null;
@@ -3948,7 +4092,10 @@
    * - Pfad A: Checkbox auswählen → sichtbarer oberer Papierkorb (Label / Material-SVG / `#`) → verifizieren.
    * - Pfad B (Fallback): Auswahl bereinigen → Foto öffnen → Viewer-Löschbutton → verifizieren → zuverlässig zurück ins Raster.
    */
-  async function deleteGridPhotoById(photoId, { scrollTop = null, autoConfirm = true } = {}) {
+  async function deleteGridPhotoById(
+    photoId,
+    { scrollTop = null, scrollRatio = null, timestampMs = null, autoConfirm = true, signal } = {}
+  ) {
     if (!photoId) {
       return { ok: false, message: '⚠️ Ungültige Foto-ID', tone: 'warning', detail: 'invalid-photo-id' };
     }
@@ -3956,7 +4103,7 @@
     let pathAReason = '';
     let pathBReason = '';
 
-    let tile = await findGridTileWithScroll(photoId, scrollTop);
+    let tile = await findGridTileWithScroll(photoId, scrollTop, { scrollRatio, timestampMs, signal });
     if (!tile) {
       pathAReason = 'tile-not-found';
       console.warn('[Keyboard Pro] Delete-Diagnose:', collectDeleteDiagnostics(photoId, pathAReason, ''));
@@ -4151,20 +4298,271 @@
     return delRes;
   }
 
+  function delayWithAbort(ms, signal) {
+    if (ms <= 0 || signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const id = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(id);
+        resolve();
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
   /**
-   * Markiert alle Ziel-Fotos im Raster per Checkbox und löscht sie gemeinsam in Batches
-   * (Standard: 150 pro Gruppe). Nur Kacheln, die sich im Raster nicht markieren oder
-   * gruppenweise löschen lassen, fallen automatisch auf `deleteGridPhotoById` zurück.
+   * Markiert alle aktuell im DOM gemounteten Ziel-Kacheln (aus `remainingMap`) in einem Rutsch.
+   * Kacheln ohne funktionierende Checkbox landen in `unselectableTargets`.
+   */
+  async function harvestMountedTargets(
+    remainingMap,
+    selectedChunk,
+    unselectableTargets,
+    { maxChunkSize = 150, signal, onSelectProgress } = {}
+  ) {
+    if (!remainingMap || remainingMap.size === 0) return 0;
+    const links = Array.from(document.querySelectorAll('a[href*="/photo/"]'));
+    let selectedHere = 0;
+
+    for (const tile of links) {
+      if (signal?.aborted || selectedChunk.length >= maxChunkSize) break;
+      if (isExtensionElement(tile) || tile.closest('[role="dialog"], [role="menu"]')) continue;
+      const photoId = extractPhotoIdFromUrl(String(tile.getAttribute('href') || ''));
+      if (!photoId || !remainingMap.has(photoId)) continue;
+
+      const target = remainingMap.get(photoId);
+      simulateHover(tile);
+      if (tile.parentElement) simulateHover(tile.parentElement);
+
+      const cbInfo = await waitForCondition(() => findTileCheckbox(tile), {
+        timeoutMs: 180,
+        pollMs: 40,
+        signal,
+      });
+      if (signal?.aborted) break;
+
+      if (!cbInfo) {
+        remainingMap.delete(photoId);
+        unselectableTargets.push({ target, reason: 'checkbox-not-found' });
+        continue;
+      }
+
+      const checked = await selectTileCheckbox(tile, cbInfo.wrapper, cbInfo.checkbox);
+      if (signal?.aborted) break;
+
+      remainingMap.delete(photoId);
+      if (checked) {
+        selectedChunk.push(target);
+        selectedHere++;
+        onSelectProgress?.(target);
+        await delayWithAbort(30, signal);
+      } else {
+        unselectableTargets.push({ target, reason: 'checkbox-failed' });
+      }
+    }
+
+    return selectedHere;
+  }
+
+  function findVisibleTopBarBtnBySpec(spec) {
+    const candidates = Array.from(document.querySelectorAll(spec.roles || 'button, [role="button"]'));
+    let bestEl = null;
+    let bestScore = 0;
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!isVisibleActionButton(el, { topBarOnly: true })) continue;
+      const score = scoreCandidate(el, spec, i, candidates.length);
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl = el;
+      }
+    }
+    return bestEl;
+  }
+
+  function findVisibleTopBarAddBtn() {
+    const directAlbum = findVisibleTopBarBtnBySpec(SELECTORS.addToAlbumBtn);
+    if (directAlbum) return { type: 'album', btn: directAlbum };
+    const toolbarAdd = findVisibleTopBarBtnBySpec(SELECTORS.addToToolbarBtn);
+    if (toolbarAdd) return { type: 'toolbar', btn: toolbarAdd };
+    return null;
+  }
+
+  /**
+   * Markiert alle Ziel-Fotos über 3 Phasen im Raster:
+   * 1) Sofort-Ernte aller bereits gemounteten Kacheln
+   * 2) Gezielte Sprünge (inkl. datumsgeführter Binärsuche) bei <= 12 offenen Zielen
+   * 3) Einmaliger Single-Pass-Sweep durch das Raster für weit verstreute Ziele
+   * Bei `onChunkFull` werden volle Chunks sofort geflusht und der Sweep läuft ab der Position weiter.
+   */
+  async function runGridSelectionWorkflow(
+    orderedTargets,
+    { maxSelect = Infinity, maxChunkSize = 150, onChunkFull, onProgress, signal } = {}
+  ) {
+    const initialSc = findGridScrollContainer();
+    const remainingMap = new Map(orderedTargets.map((t) => [t.photoId, t]));
+    const selectedChunk = [];
+    let flushedSelectedCount = 0;
+    const getTotalSelected = () => flushedSelectedCount + selectedChunk.length;
+    const unselectableTargets = [];
+    const totalCount = orderedTargets.length;
+    const chunkLimit = Math.max(1, Math.min(400, maxChunkSize));
+    const effectiveLimit = () => Math.min(chunkLimit, Math.max(0, maxSelect - flushedSelectedCount));
+
+    const emitSelecting = () => {
+      onProgress?.({
+        phase: 'selecting',
+        index: Math.min(totalCount, getTotalSelected()),
+        total: totalCount,
+        selected: getTotalSelected(),
+      });
+    };
+
+    const flushIfFull = async () => {
+      if (typeof onChunkFull === 'function' && selectedChunk.length >= chunkLimit && !signal?.aborted) {
+        const chunkCopy = selectedChunk.splice(0, selectedChunk.length);
+        flushedSelectedCount += chunkCopy.length;
+        await onChunkFull(chunkCopy);
+        return true;
+      }
+      return false;
+    };
+
+    const harvestStep = async () => {
+      let flushedAny = false;
+      while (!signal?.aborted && remainingMap.size > 0 && getTotalSelected() < maxSelect) {
+        const cap = typeof onChunkFull === 'function' ? chunkLimit : effectiveLimit();
+        if (cap <= 0) break;
+        const selectedHere = await harvestMountedTargets(remainingMap, selectedChunk, unselectableTargets, {
+          maxChunkSize: cap,
+          signal,
+          onSelectProgress: () => {
+            emitSelecting();
+          },
+        });
+        const didFlush = await flushIfFull();
+        if (didFlush) flushedAny = true;
+        if (!didFlush || selectedHere === 0) break;
+      }
+      return flushedAny;
+    };
+
+    // Phase 1: Bereits gemountete Kacheln sofort markieren
+    await harvestStep();
+
+    // Phase 2: Gezielte Sprünge (mit scrollRatio & datumsgeführter Binärsuche) nur bei kleinen Mengen
+    if (
+      orderedTargets.length <= 12 &&
+      remainingMap.size > 0 &&
+      !signal?.aborted &&
+      getTotalSelected() < maxSelect
+    ) {
+      const snapshot = Array.from(remainingMap.values());
+      for (const target of snapshot) {
+        if (signal?.aborted || getTotalSelected() >= maxSelect) break;
+        if (!remainingMap.has(target.photoId)) continue;
+        emitSelecting();
+        const foundTile = await findGridTileWithScroll(target.photoId, target.scrollTop, {
+          scrollRatio: target.scrollRatio,
+          timestampMs: target.timestampMs,
+          scrollContainer: initialSc,
+          signal,
+        });
+        if (foundTile && !signal?.aborted) {
+          await harvestStep();
+        }
+      }
+    }
+
+    // Phase 3: Einmaliger Single-Pass-Sweep durch das Raster für weit entfernte / große Gruppen
+    const sc =
+      initialSc && initialSc.isConnected && initialSc.scrollHeight > initialSc.clientHeight + 40
+        ? initialSc
+        : findGridScrollContainer();
+    const initialMaxTop = sc ? Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0)) : 0;
+    if (
+      sc &&
+      initialMaxTop > 0 &&
+      remainingMap.size > 0 &&
+      !signal?.aborted &&
+      getTotalSelected() < maxSelect
+    ) {
+      const stepPx = Math.max(400, Math.round((sc.clientHeight || window.innerHeight || 800) * 0.8));
+      const remList = Array.from(remainingMap.values());
+      const allHaveDeepScrollTop = remList.every(
+        (t) => Number.isFinite(t.scrollTop) && t.scrollTop > 6000
+      );
+      const startTop = allHaveDeepScrollTop
+        ? Math.max(0, Math.min(...remList.map((t) => t.scrollTop)) - 4000)
+        : 0;
+
+      const sweepRange = async (fromTop, toTopExclusive = null) => {
+        let curTop = fromTop;
+        let stagnantSteps = 0;
+        let lastMaxTop = -1;
+
+        while (!signal?.aborted && remainingMap.size > 0 && getTotalSelected() < maxSelect) {
+          const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+          const clampedTop = Math.min(maxTop, curTop);
+          const atBottom = clampedTop >= maxTop - 15;
+          const scrollPct = maxTop > 0 ? Math.min(100, Math.round((clampedTop / maxTop) * 100)) : 100;
+
+          scrollContainerTo(sc, clampedTop);
+          await delayWithAbort(220, signal);
+          if (signal?.aborted) break;
+
+          const maxTopBeforeHarvest = maxTop;
+          const flushedHere = await harvestStep();
+          onProgress?.({
+            phase: 'sweeping',
+            selected: getTotalSelected(),
+            total: totalCount,
+            scrollPct,
+          });
+
+          if (remainingMap.size === 0 || getTotalSelected() >= maxSelect) break;
+          if (toTopExclusive !== null && clampedTop >= toTopExclusive) break;
+
+          const newMaxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+          if (flushedHere && newMaxTop < maxTopBeforeHarvest - 20) {
+            stagnantSteps = 0;
+            curTop = Math.max(fromTop, clampedTop - (maxTopBeforeHarvest - newMaxTop) - stepPx);
+          } else if (atBottom && newMaxTop <= lastMaxTop + 5) {
+            stagnantSteps++;
+            if (stagnantSteps >= 5) break;
+            await delayWithAbort(260, signal);
+          } else {
+            stagnantSteps = 0;
+            curTop = clampedTop + stepPx;
+          }
+          lastMaxTop = newMaxTop;
+        }
+      };
+
+      await sweepRange(startTop, null);
+      if (startTop > 0 && remainingMap.size > 0 && !signal?.aborted && getTotalSelected() < maxSelect) {
+        await sweepRange(0, startTop);
+      }
+    }
+
+    return { remainingMap, selectedChunk, unselectableTargets };
+  }
+
+  /**
+   * Markiert alle Ziel-Fotos im Raster per Checkbox (inkl. datumsgeführter Binärsuche und
+   * Single-Pass-Sweep über tausende Bilder hinweg) und löscht sie gemeinsam in Batches.
    */
   async function deleteGridPhotosBatch(
     targets,
-    { autoConfirm = true, batchSize = 150, onProgress } = {}
+    { autoConfirm = true, batchSize = 150, onProgress, signal } = {}
   ) {
     const orderedTargets = [...(targets || [])].sort(
       (a, b) => (b.scrollTop || 0) - (a.scrollTop || 0)
     );
     const deletedSet = new Set();
-    const fallbackTargets = [];
     const failedReasons = [];
     let failed = 0;
     let batchDeletedCount = 0;
@@ -4173,143 +4571,138 @@
 
     const safeBatchSize = Math.max(1, Math.min(400, batchSize || 150));
 
-    for (let start = 0; start < orderedTargets.length; start += safeBatchSize) {
-      const chunk = orderedTargets.slice(start, start + safeBatchSize);
-      const selectedChunkTargets = [];
+    await clearGridSelection();
+    let beforeVisibleTrash = new Set(
+      Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles)).filter((el) =>
+        isVisibleActionButton(el, { topBarOnly: true })
+      )
+    );
 
-      await clearGridSelection();
-      const beforeVisibleTrash = new Set(
+    const flushFallbackQueue = [];
+
+    const flushSelectedTrashChunk = async (chunkTargets) => {
+      if (!chunkTargets || chunkTargets.length === 0 || signal?.aborted) return;
+
+      onProgress?.({
+        phase: 'trashing',
+        count: chunkTargets.length,
+        total: orderedTargets.length,
+      });
+
+      const mountedSelectedIds = chunkTargets
+        .map((t) => t.photoId)
+        .filter((id) => Boolean(findGridTileLink(id)));
+      const existingUndo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
+      const existingUndoText = getUndoContainerText(existingUndo);
+      const countBeforeTrash = readGridSelectionCount();
+
+      const visibleTrashBtn = await waitForCondition(
+        () => findVisibleGridTrashBtn({ excludeSet: beforeVisibleTrash, allowSvgFallback: true }),
+        { timeoutMs: 1500, pollMs: 60, signal }
+      );
+
+      const delRes = await deletePhoto({
+        autoConfirm,
+        directBtnOverride: visibleTrashBtn,
+        requireVisibleDirectBtn: true,
+        allowShortcutTrigger: !visibleTrashBtn,
+        photoId: chunkTargets.length === 1 ? chunkTargets[0].photoId : null,
+      });
+
+      let verified = false;
+      if (delRes.ok) {
+        const verifyTimeout = Math.min(8000, 3000 + chunkTargets.length * 40);
+        verified = Boolean(
+          await waitForCondition(
+            () => {
+              if (hasNewUndoSnackbar(existingUndo, existingUndoText)) return true;
+              const noChecked = getCheckedCheckboxes().length === 0;
+              const countNow = readGridSelectionCount() ?? 0;
+              if (
+                mountedSelectedIds.length > 0 &&
+                mountedSelectedIds.every((id) => !findGridTileLink(id)) &&
+                noChecked &&
+                countNow === 0
+              ) {
+                return true;
+              }
+              if (
+                countBeforeTrash !== null &&
+                countBeforeTrash >= chunkTargets.length &&
+                countNow === 0 &&
+                noChecked
+              ) {
+                return true;
+              }
+              return false;
+            },
+            { timeoutMs: verifyTimeout, pollMs: 60, signal }
+          )
+        );
+      }
+
+      if (verified) {
+        for (const t of chunkTargets) {
+          deletedSet.add(t.photoId);
+        }
+        batchDeletedCount += chunkTargets.length;
+        await delayWithAbort(200, signal);
+      } else {
+        console.warn('[Keyboard Pro] Batch-Delete-Diagnose:', {
+          chunkSize: chunkTargets.length,
+          reason: delRes.detail || 'batch-postcheck-failed',
+          countBeforeTrash,
+          checkedCount: getCheckedCheckboxes().length,
+          openDialogCount: getOpenGoogleDialogs().length,
+        });
+        await clearGridSelection();
+        for (const t of chunkTargets) {
+          flushFallbackQueue.push({ target: t, reason: delRes.detail || 'batch-postcheck-failed' });
+        }
+      }
+
+      beforeVisibleTrash = new Set(
         Array.from(document.querySelectorAll(SELECTORS.deleteBtn.roles)).filter((el) =>
           isVisibleActionButton(el, { topBarOnly: true })
         )
       );
+    };
 
-      // 1) Auswahl-Durchlauf im Raster
-      for (let i = 0; i < chunk.length; i++) {
-        const target = chunk[i];
-        const overallIdx = start + i + 1;
-        onProgress?.({
-          phase: 'selecting',
-          index: overallIdx,
-          total: orderedTargets.length,
-          selected: selectedChunkTargets.length,
-        });
-
-        const tile = await findGridTileWithScroll(target.photoId, target.scrollTop);
-        if (!tile) {
-          fallbackTargets.push({ target, reason: 'tile-not-found' });
-          continue;
-        }
-
-        simulateHover(tile);
-        if (tile.parentElement) simulateHover(tile.parentElement);
-
-        const cbInfo = await waitForCondition(() => findTileCheckbox(tile), {
-          timeoutMs: 200,
-          pollMs: 40,
-        });
-        if (!cbInfo) {
-          fallbackTargets.push({ target, reason: 'checkbox-not-found' });
-          continue;
-        }
-
-        const checked = await selectTileCheckbox(tile, cbInfo.wrapper, cbInfo.checkbox);
-        if (checked) {
-          selectedChunkTargets.push(target);
-          if (i < chunk.length - 1) {
-            await new Promise((r) => setTimeout(r, 35));
-          }
-        } else {
-          fallbackTargets.push({ target, reason: 'checkbox-failed' });
-        }
+    const { remainingMap, selectedChunk, unselectableTargets } = await runGridSelectionWorkflow(
+      orderedTargets,
+      {
+        maxChunkSize: safeBatchSize,
+        onChunkFull: flushSelectedTrashChunk,
+        onProgress,
+        signal,
       }
+    );
 
-      // 2) Gruppen-Lösch-Durchlauf (1 Klick für alle markierten Fotos)
-      if (selectedChunkTargets.length > 0) {
-        onProgress?.({
-          phase: 'trashing',
-          count: selectedChunkTargets.length,
-          total: orderedTargets.length,
-        });
+    // Phase 4: Finalen Batch leeren
+    if (selectedChunk.length > 0 && !signal?.aborted) {
+      await flushSelectedTrashChunk(selectedChunk);
+    }
 
-        const mountedSelectedIds = selectedChunkTargets
-          .map((t) => t.photoId)
-          .filter((id) => Boolean(findGridTileLink(id)));
-        const existingUndo = findBestElement(SELECTORS.undoBtn, { preferBottom: true });
-        const existingUndoText = getUndoContainerText(existingUndo);
-        const countBeforeTrash = readGridSelectionCount();
+    if (signal?.aborted) {
+      abortedEarly = true;
+      await clearGridSelection();
+    }
 
-        const visibleTrashBtn = await waitForCondition(
-          () => findVisibleGridTrashBtn({ excludeSet: beforeVisibleTrash, allowSvgFallback: true }),
-          { timeoutMs: 1500, pollMs: 60 }
-        );
-
-        const delRes = await deletePhoto({
-          autoConfirm,
-          directBtnOverride: visibleTrashBtn,
-          requireVisibleDirectBtn: true,
-          allowShortcutTrigger: !visibleTrashBtn,
-          photoId: selectedChunkTargets.length === 1 ? selectedChunkTargets[0].photoId : null,
-        });
-
-        let verified = false;
-        if (delRes.ok) {
-          const verifyTimeout = Math.min(8000, 3000 + selectedChunkTargets.length * 40);
-          verified = Boolean(
-            await waitForCondition(
-              () => {
-                if (hasNewUndoSnackbar(existingUndo, existingUndoText)) return true;
-                const noChecked = getCheckedCheckboxes().length === 0;
-                const countNow = readGridSelectionCount() ?? 0;
-                if (
-                  mountedSelectedIds.length > 0 &&
-                  mountedSelectedIds.every((id) => !findGridTileLink(id)) &&
-                  noChecked &&
-                  countNow === 0
-                ) {
-                  return true;
-                }
-                if (
-                  countBeforeTrash !== null &&
-                  countBeforeTrash >= selectedChunkTargets.length &&
-                  countNow === 0 &&
-                  noChecked
-                ) {
-                  return true;
-                }
-                return false;
-              },
-              { timeoutMs: verifyTimeout, pollMs: 60 }
-            )
-          );
-        }
-
-        if (verified) {
-          for (const t of selectedChunkTargets) {
-            deletedSet.add(t.photoId);
-          }
-          batchDeletedCount += selectedChunkTargets.length;
-          await new Promise((r) => setTimeout(r, 200));
-        } else {
-          console.warn('[Keyboard Pro] Batch-Delete-Diagnose:', {
-            chunkSize: selectedChunkTargets.length,
-            reason: delRes.detail || 'batch-postcheck-failed',
-            countBeforeTrash,
-            checkedCount: getCheckedCheckboxes().length,
-            openDialogCount: getOpenGoogleDialogs().length,
-          });
-          await clearGridSelection();
-          for (const t of selectedChunkTargets) {
-            fallbackTargets.push({ target: t, reason: delRes.detail || 'batch-postcheck-failed' });
-          }
+    // Phase 5: Nicht gefundene Ziele direkt als tile-not-found zählen (kein erneuter Sweep!)
+    if (!signal?.aborted && remainingMap.size > 0) {
+      for (const target of remainingMap.values()) {
+        if (!deletedSet.has(target.photoId)) {
+          failed++;
+          failedReasons.push('tile-not-found');
         }
       }
     }
 
-    // 3) Automatischer Einzel-Fallback nur für übrig gebliebene Fotos
+    // Automatischer Einzel-Fallback NUR für im DOM gefundene, aber nicht gruppenlöschbare Kacheln
+    const combinedFallbacks = [...unselectableTargets, ...flushFallbackQueue];
     const seenFallback = new Set();
     const uniqueFallbacks = [];
-    for (const entry of fallbackTargets) {
+    for (const entry of combinedFallbacks) {
       const id = entry.target?.photoId;
       if (!id || deletedSet.has(id) || seenFallback.has(id)) continue;
       seenFallback.add(id);
@@ -4317,7 +4710,7 @@
     }
 
     let consecutiveFailures = 0;
-    for (let i = 0; i < uniqueFallbacks.length; i++) {
+    for (let i = 0; i < uniqueFallbacks.length && !signal?.aborted; i++) {
       const { target } = uniqueFallbacks[i];
       onProgress?.({
         phase: 'fallback',
@@ -4328,7 +4721,10 @@
       const res = await deleteGridPhotoById(target.photoId, {
         href: target.href,
         scrollTop: target.scrollTop,
+        scrollRatio: target.scrollRatio,
+        timestampMs: target.timestampMs,
         autoConfirm,
+        signal,
       });
       if (res?.ok) {
         deletedSet.add(target.photoId);
@@ -4343,7 +4739,7 @@
           break;
         }
       }
-      await new Promise((r) => setTimeout(r, 150));
+      await delayWithAbort(150, signal);
     }
 
     return {
@@ -4353,6 +4749,134 @@
       batchDeletedCount,
       fallbackDeletedCount,
       abortedEarly,
+    };
+  }
+
+  /**
+   * Markiert ausgewählte Fotos im Raster (inkl. Binärsuche / Single-Pass-Sweep) und öffnet
+   * anschließend Google Fotos’ „Zum Album hinzufügen“-Dialog für alle markierten Fotos zusammen.
+   */
+  async function addGridPhotosToAlbum(
+    targets,
+    { maxSelect = 200, onProgress, signal } = {}
+  ) {
+    const orderedTargets = [...(targets || [])].sort(
+      (a, b) => (b.scrollTop || 0) - (a.scrollTop || 0)
+    );
+    if (orderedTargets.length === 0) {
+      return {
+        ok: false,
+        selectedCount: 0,
+        remainingCount: 0,
+        albumDialogOpened: false,
+        message: '⚠️ Keine Fotos ausgewählt',
+        detail: 'no-targets',
+      };
+    }
+
+    await clearGridSelection();
+    const { selectedChunk } = await runGridSelectionWorkflow(orderedTargets, {
+      maxSelect,
+      maxChunkSize: maxSelect,
+      onProgress,
+      signal,
+    });
+
+    if (signal?.aborted) {
+      await clearGridSelection();
+      return {
+        ok: false,
+        selectedCount: 0,
+        remainingCount: orderedTargets.length,
+        albumDialogOpened: false,
+        aborted: true,
+        message: '⏹ Aktion abgebrochen',
+        detail: 'aborted',
+      };
+    }
+
+    if (selectedChunk.length === 0) {
+      return {
+        ok: false,
+        selectedCount: 0,
+        remainingCount: orderedTargets.length,
+        albumDialogOpened: false,
+        message: '⚠️ Keine der gewählten Fotos im Raster markierbar',
+        detail: 'no-tiles-selected',
+      };
+    }
+
+    const addTrigger = await waitForCondition(() => findVisibleTopBarAddBtn(), {
+      timeoutMs: 1500,
+      pollMs: 60,
+      signal,
+    });
+    if (!addTrigger) {
+      return {
+        ok: false,
+        selectedCount: selectedChunk.length,
+        remainingCount: Math.max(0, orderedTargets.length - selectedChunk.length),
+        albumDialogOpened: false,
+        message: '⚠️ Button „Hinzufügen / Album“ in der oberen Leiste nicht gefunden',
+        detail: 'add-btn-not-found',
+      };
+    }
+
+    const beforeDialogs = new Set(getOpenGoogleDialogs());
+    let menuClicked = false;
+
+    if (addTrigger.type === 'album') {
+      simulateClick(addTrigger.btn);
+      menuClicked = true;
+    } else {
+      const beforeMenus = new Set(getOpenMenus());
+      simulateClick(addTrigger.btn);
+      const match = await waitForCondition(
+        () => {
+          const menus = getOpenMenus();
+          const ordered = [
+            ...menus.filter((m) => !beforeMenus.has(m)),
+            ...menus.filter((m) => beforeMenus.has(m)),
+          ];
+          for (const menu of ordered) {
+            const albumItem =
+              findBestElement(SELECTORS.addToAlbumBtn, { root: menu }) ||
+              findBestElement(SELECTORS.albumMenuChoice, { root: menu });
+            if (albumItem) return albumItem;
+          }
+          return null;
+        },
+        { timeoutMs: 2200, pollMs: 50, signal }
+      );
+      if (match) {
+        simulateClick(match);
+        menuClicked = true;
+      }
+    }
+
+    const albumDialog = menuClicked
+      ? await waitForCondition(
+          () => {
+            const dialogs = getOpenGoogleDialogs();
+            const fresh = dialogs.filter((d) => !beforeDialogs.has(d));
+            if (fresh.length > 0) return fresh[fresh.length - 1];
+            return dialogs.length > 0 ? dialogs[dialogs.length - 1] : null;
+          },
+          { timeoutMs: 2500, pollMs: 50, signal }
+        )
+      : null;
+
+    if (albumDialog) {
+      albumDialog.setAttribute('data-gpkp-album-dialog', 'true');
+      getOrCreateAlbumState(albumDialog, 'dialog');
+      syncAlbumHighlight(albumDialog, 'dialog', { resetToFirst: true });
+    }
+
+    return {
+      ok: true,
+      selectedCount: selectedChunk.length,
+      remainingCount: Math.max(0, orderedTargets.length - selectedChunk.length),
+      albumDialogOpened: Boolean(albumDialog),
     };
   }
 
@@ -4383,9 +4907,11 @@
     toggleZoom,
     findGridScrollContainer,
     collectVisibleGridPhotos,
+    findGridTileWithScroll,
     exitPhotoViewToGrid,
     deleteGridPhotoById,
     deleteGridPhotosBatch,
+    addGridPhotosToAlbum,
     debugScanLabels,
   };
 })();

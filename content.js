@@ -50,6 +50,7 @@
     scanning: false,
     deleting: false,
     abortController: null,
+    actionAbortController: null,
     activeTab: 'exact', // 'exact' | 'similar'
     sensitivity: 'normal',
     scanMode: 'autoscroll',
@@ -59,8 +60,11 @@
     scannedAt: 0,
     cacheLoadedScope: '',
     manualKeepIds: new Set(),
+    selectedPhotoIds: new Set(),
     confirmBatch: false,
     confirmGroupId: null,
+    confirmSelectedDelete: false,
+    visibleGroupLimit: 60,
     failedCount: 0,
     topError: '',
     lastStatusTone: 'info',
@@ -763,6 +767,8 @@
       dupState.activeTab = 'exact';
       dupState.confirmBatch = false;
       dupState.confirmGroupId = null;
+      dupState.confirmSelectedDelete = false;
+      dupState.visibleGroupLimit = 60;
       renderDuplicateResults();
     });
 
@@ -776,10 +782,39 @@
       dupState.activeTab = 'similar';
       dupState.confirmBatch = false;
       dupState.confirmGroupId = null;
+      dupState.confirmSelectedDelete = false;
+      dupState.visibleGroupLimit = 60;
       renderDuplicateResults();
     });
 
     tabList.append(tabExact, tabSimilar);
+
+    const tabsActions = document.createElement('div');
+    tabsActions.className = 'gpkp-dup-tabs-actions';
+
+    const selectExactDupsBtn = document.createElement('button');
+    selectExactDupsBtn.type = 'button';
+    selectExactDupsBtn.className = 'gpkp-dup-btn';
+    selectExactDupsBtn.textContent = '☑ Alle Duplikate anwählen';
+    selectExactDupsBtn.hidden = true;
+    selectExactDupsBtn.addEventListener('click', () => {
+      if (dupState.scanning || dupState.deleting || !dupState.results) return;
+      const exactDelIds = [];
+      for (const group of dupState.results.exactGroups || []) {
+        for (const item of group.items || []) {
+          if (item.role === 'delete' && item.photoId) exactDelIds.push(item.photoId);
+        }
+      }
+      if (exactDelIds.length === 0) return;
+      const allSelected = exactDelIds.every((id) => dupState.selectedPhotoIds.has(id));
+      if (allSelected) {
+        for (const id of exactDelIds) dupState.selectedPhotoIds.delete(id);
+      } else {
+        for (const id of exactDelIds) dupState.selectedPhotoIds.add(id);
+      }
+      if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+      syncSelectionUIInPlace();
+    });
 
     const batchBtn = document.createElement('button');
     batchBtn.type = 'button';
@@ -788,10 +823,93 @@
     batchBtn.addEventListener('click', () => {
       dupState.confirmBatch = true;
       dupState.confirmGroupId = null;
+      dupState.confirmSelectedDelete = false;
       renderDuplicateResults();
     });
 
-    tabsBar.append(tabList, batchBtn);
+    tabsActions.append(selectExactDupsBtn, batchBtn);
+    tabsBar.append(tabList, tabsActions);
+
+    // Sticky Selection-Action-Bar für direkte Mehrfachauswahl im Modal
+    const selectionBar = document.createElement('div');
+    selectionBar.className = 'gpkp-dup-selection-bar';
+    selectionBar.hidden = true;
+
+    const selectionCountText = document.createElement('strong');
+    selectionCountText.textContent = '☑ 0 Fotos ausgewählt';
+
+    const selectionActions = document.createElement('div');
+    selectionActions.className = 'gpkp-dup-selection-actions';
+
+    const selDeleteBtn = document.createElement('button');
+    selDeleteBtn.type = 'button';
+    selDeleteBtn.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
+    selDeleteBtn.textContent = '🗑 0 ausgewählte löschen';
+    selDeleteBtn.addEventListener('click', () => {
+      if (dupState.selectedPhotoIds.size === 0 || dupState.scanning || dupState.deleting) return;
+      dupState.confirmSelectedDelete = true;
+      dupState.confirmBatch = false;
+      if (dupState.confirmGroupId !== null) {
+        dupState.confirmGroupId = null;
+        renderDuplicateResults();
+      } else {
+        syncSelectionUIInPlace();
+      }
+    });
+
+    const selAlbumBtn = document.createElement('button');
+    selAlbumBtn.type = 'button';
+    selAlbumBtn.className = 'gpkp-dup-btn gpkp-dup-btn-keep';
+    selAlbumBtn.textContent = '📁 0 ausgewählte in Album';
+    selAlbumBtn.addEventListener('click', () => {
+      if (dupState.selectedPhotoIds.size === 0 || dupState.scanning || dupState.deleting) return;
+      dupState.confirmSelectedDelete = false;
+      addPhotosToAlbumFromScanner(getSelectedItemsFromState());
+    });
+
+    const selClearBtn = document.createElement('button');
+    selClearBtn.type = 'button';
+    selClearBtn.className = 'gpkp-dup-btn';
+    selClearBtn.textContent = 'Auswahl aufheben';
+    selClearBtn.addEventListener('click', () => {
+      dupState.selectedPhotoIds.clear();
+      dupState.confirmSelectedDelete = false;
+      syncSelectionUIInPlace();
+    });
+
+    selectionActions.append(selDeleteBtn, selAlbumBtn, selClearBtn);
+    selectionBar.append(selectionCountText, selectionActions);
+
+    // Inline Sicherheits-Bestätigung für ausgewählte Fotos
+    const selectedConfirmBar = document.createElement('div');
+    selectedConfirmBar.className = 'gpkp-dup-confirm-bar';
+    selectedConfirmBar.hidden = true;
+
+    const selectedConfirmText = document.createElement('span');
+    const selectedConfirmActions = document.createElement('div');
+    selectedConfirmActions.style.display = 'flex';
+    selectedConfirmActions.style.gap = '6px';
+
+    const selectedConfirmYes = document.createElement('button');
+    selectedConfirmYes.type = 'button';
+    selectedConfirmYes.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
+    selectedConfirmYes.textContent = 'Ja, löschen';
+    selectedConfirmYes.addEventListener('click', () => {
+      dupState.confirmSelectedDelete = false;
+      deletePhotosFromScanner(getSelectedItemsFromState(), 'Lösche Auswahl');
+    });
+
+    const selectedConfirmNo = document.createElement('button');
+    selectedConfirmNo.type = 'button';
+    selectedConfirmNo.className = 'gpkp-dup-btn';
+    selectedConfirmNo.textContent = 'Abbrechen';
+    selectedConfirmNo.addEventListener('click', () => {
+      dupState.confirmSelectedDelete = false;
+      syncSelectionUIInPlace();
+    });
+
+    selectedConfirmActions.append(selectedConfirmYes, selectedConfirmNo);
+    selectedConfirmBar.append(selectedConfirmText, selectedConfirmActions);
 
     // Inline Sicherheits-Bestätigung für Batch-Löschen
     const confirmBar = document.createElement('div');
@@ -828,7 +946,7 @@
     const body = document.createElement('div');
     body.className = 'gpkp-dup-body';
 
-    dlg.append(header, notice, controls, progressWrap, tabsBar, confirmBar, body);
+    dlg.append(header, notice, controls, progressWrap, tabsBar, selectionBar, selectedConfirmBar, confirmBar, body);
 
     dlg.addEventListener('cancel', (event) => {
       dupState.abortController?.abort();
@@ -841,6 +959,7 @@
       dlg.returnValue = '';
       dupState.confirmBatch = false;
       dupState.confirmGroupId = null;
+      dupState.confirmSelectedDelete = false;
     });
 
     if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -873,7 +992,16 @@
       statusText,
       tabExact,
       tabSimilar,
+      selectExactDupsBtn,
       batchBtn,
+      selectionBar,
+      selectionCountText,
+      selDeleteBtn,
+      selAlbumBtn,
+      selClearBtn,
+      selectedConfirmBar,
+      selectedConfirmText,
+      selectedConfirmYes,
       confirmBar,
       confirmText,
       body,
@@ -976,6 +1104,7 @@
         ariaLabel: item.ariaLabel || '',
         sectionDate: item.sectionDate || '',
         scrollTop: item.scrollTop ?? 0,
+        scrollRatio: item.scrollRatio ?? null,
         gridOrder: item.gridOrder ?? 0,
         timestampMs: item.timestampMs ?? null,
         displayDate: item.displayDate || '',
@@ -1010,6 +1139,7 @@
       }
       out.push({
         ...item,
+        scrollRatio: item.scrollRatio ?? null,
         fingerprint: {
           ...fp,
           rgb16: rgb,
@@ -1260,8 +1390,10 @@
   function removeDeletedFromState(deletedIds) {
     if (!deletedIds || deletedIds.size === 0) return;
     dupState.confirmGroupId = null;
+    dupState.confirmSelectedDelete = false;
     for (const id of deletedIds) {
       dupState.manualKeepIds.delete(id);
+      dupState.selectedPhotoIds.delete(id);
     }
     dupState.hashedItems = dupState.hashedItems.filter((item) => !deletedIds.has(item.photoId));
     if (dupState.results) {
@@ -1282,6 +1414,128 @@
     }
   }
 
+  function getSelectedItemsFromState() {
+    if (dupState.selectedPhotoIds.size === 0) return [];
+    const byId = new Map();
+    for (const item of dupState.hashedItems) {
+      if (item?.photoId && dupState.selectedPhotoIds.has(item.photoId)) {
+        byId.set(item.photoId, item);
+      }
+    }
+    if (dupState.results) {
+      for (const group of [...(dupState.results.exactGroups || []), ...(dupState.results.similarGroups || [])]) {
+        for (const item of group.items || []) {
+          if (item?.photoId && dupState.selectedPhotoIds.has(item.photoId) && !byId.has(item.photoId)) {
+            byId.set(item.photoId, item);
+          }
+        }
+      }
+    }
+    return Array.from(byId.values());
+  }
+
+  function syncSelectionUIInPlace() {
+    if (!dupElements) return;
+    const {
+      selectExactDupsBtn,
+      selectionBar,
+      selectionCountText,
+      selDeleteBtn,
+      selAlbumBtn,
+      selClearBtn,
+      selectedConfirmBar,
+      selectedConfirmText,
+      selectedConfirmYes,
+      confirmBar,
+      body,
+    } = dupElements;
+
+    const selectedCount = dupState.selectedPhotoIds.size;
+    const busy = Boolean(dupState.scanning || dupState.deleting);
+
+    if (selectionBar) {
+      selectionBar.hidden = selectedCount === 0 || Boolean(dupState.scanning);
+    }
+    if (selectionCountText) {
+      selectionCountText.textContent = `☑ ${selectedCount} Foto${selectedCount === 1 ? '' : 's'} ausgewählt`;
+    }
+    if (selDeleteBtn) {
+      selDeleteBtn.textContent = `🗑 ${selectedCount} ausgewählte löschen`;
+      selDeleteBtn.disabled = busy;
+    }
+    if (selAlbumBtn) {
+      selAlbumBtn.textContent = `📁 ${selectedCount} ausgewählte in Album`;
+      selAlbumBtn.disabled = busy;
+    }
+    if (selClearBtn) {
+      selClearBtn.disabled = busy;
+    }
+
+    if (selectedConfirmBar) {
+      const showSelConfirm = selectedCount > 0 && dupState.confirmSelectedDelete && !dupState.scanning;
+      selectedConfirmBar.hidden = !showSelConfirm;
+      if (showSelConfirm) {
+        if (selectedConfirmText) {
+          selectedConfirmText.textContent = `Wirklich ${selectedCount} ausgewählte Foto${selectedCount === 1 ? '' : 's'} in den Papierkorb verschieben?`;
+        }
+        if (selectedConfirmYes) {
+          selectedConfirmYes.textContent = `Ja, ${selectedCount} löschen`;
+          selectedConfirmYes.disabled = busy;
+        }
+        if (confirmBar) {
+          confirmBar.hidden = true;
+        }
+      }
+    }
+
+    if (selectExactDupsBtn) {
+      const exactDelIds = [];
+      for (const group of dupState.results?.exactGroups || []) {
+        for (const item of group.items || []) {
+          if (item.role === 'delete' && item.photoId) exactDelIds.push(item.photoId);
+        }
+      }
+      const showSelectExact = dupState.activeTab === 'exact' && exactDelIds.length > 0 && !dupState.scanning;
+      selectExactDupsBtn.hidden = !showSelectExact;
+      selectExactDupsBtn.disabled = busy;
+      if (showSelectExact) {
+        const allSelected = exactDelIds.every((id) => dupState.selectedPhotoIds.has(id));
+        selectExactDupsBtn.textContent = allSelected
+          ? '☐ Duplikate abwählen'
+          : '☑ Alle Duplikate anwählen';
+      }
+    }
+
+    if (!body) return;
+    const cards = body.querySelectorAll('.gpkp-dup-card[data-photo-id]');
+    for (const card of cards) {
+      const isSelected = dupState.selectedPhotoIds.has(card.dataset.photoId);
+      card.dataset.selected = String(isSelected);
+      const input = card.querySelector('.gpkp-dup-check-input');
+      if (input) {
+        input.checked = isSelected;
+        input.disabled = busy;
+      }
+    }
+
+    const groupButtons = body.querySelectorAll('[data-group-select-id]');
+    if (groupButtons.length > 0 && dupState.results) {
+      const groupMap = new Map();
+      for (const g of dupState.results.exactGroups || []) groupMap.set(g.id, g);
+      for (const g of dupState.results.similarGroups || []) groupMap.set(g.id, g);
+      for (const btn of groupButtons) {
+        const group = groupMap.get(btn.dataset.groupSelectId);
+        const allInGroup = Boolean(
+          group &&
+            group.items.length > 0 &&
+            group.items.every((m) => dupState.selectedPhotoIds.has(m.photoId))
+        );
+        btn.textContent = allInGroup ? '☑ Gruppe abwählen' : '☑ Gruppe anwählen';
+        btn.disabled = busy;
+      }
+    }
+  }
+
   /**
    * Löscht ausgewählte Duplikate sicher aus dem Google-Fotos-DOM:
    * Schließt das modale <dialog> SOFORT (ohne Exit-Transition) VOR den DOM-Klicks,
@@ -1292,6 +1546,9 @@
     if (dupState.deleting || !targets || targets.length === 0) return;
     dupState.deleting = true;
     dupState.confirmGroupId = null;
+    dupState.confirmSelectedDelete = false;
+    const ac = new AbortController();
+    dupState.actionAbortController = ac;
 
     const wasOpen = Boolean(dupDialogEl?.open);
     if (wasOpen && dupDialogEl) {
@@ -1319,8 +1576,12 @@
       if (useBatch) {
         const batchRes = await actions.deleteGridPhotosBatch(orderedTargets, {
           autoConfirm: true,
-          onProgress: ({ phase, index, total, count }) => {
-            if (phase === 'selecting') {
+          signal: ac.signal,
+          onProgress: ({ phase, index, total, count, selected, scrollPct }) => {
+            if (phase === 'sweeping') {
+              const pctText = Number.isFinite(scrollPct) ? ` (${scrollPct} %)` : '';
+              showToast(`☑ Durchsuche Raster & markiere… ${selected}/${total}${pctText} · Esc = Stopp`, 'info');
+            } else if (phase === 'selecting') {
               showToast(`☑ Markiere ${labelPrefix} ${index}/${total} im Raster…`, 'info');
             } else if (phase === 'trashing') {
               showToast(`🗑 Verschiebe ${count} markierte Fotos als Gruppe in den Papierkorb…`, 'info');
@@ -1339,12 +1600,14 @@
         abortedEarly = Boolean(batchRes?.abortedEarly);
       } else {
         let consecutiveFailures = 0;
-        for (let i = 0; i < orderedTargets.length; i++) {
+        for (let i = 0; i < orderedTargets.length && !ac.signal.aborted; i++) {
           const target = orderedTargets[i];
           showToast(`🗑 ${labelPrefix} ${i + 1}/${orderedTargets.length}…`, 'info');
           const res = await actions.deleteGridPhotoById(target.photoId, {
             href: target.href,
             scrollTop: target.scrollTop,
+            scrollRatio: target.scrollRatio,
+            timestampMs: target.timestampMs,
             autoConfirm: true,
           });
           if (res?.ok) {
@@ -1361,11 +1624,27 @@
           }
           await new Promise((r) => setTimeout(r, 150));
         }
+        if (ac.signal.aborted) {
+          abortedEarly = true;
+        }
       }
 
       removeDeletedFromState(deletedIds);
 
-      if (failed > 0) {
+      if (ac.signal.aborted) {
+        dupState.lastStatusTone = 'info';
+        dupState.lastStatusText =
+          deletedIds.size > 0
+            ? `${deletedIds.size} Foto(s) verschoben · Aktion abgebrochen (Esc).`
+            : 'Löschen abgebrochen (Esc).';
+        finalToast = {
+          message:
+            deletedIds.size > 0
+              ? `⏹ Abgebrochen (${deletedIds.size} Foto(s) bereits verschoben)`
+              : '⏹ Aktion abgebrochen',
+          tone: 'info',
+        };
+      } else if (failed > 0) {
         const firstReason = failedReasons[0] || 'unbekannt';
         const abortSuffix = abortedEarly ? ' · Abgebrochen nach 5 Fehlern in Folge' : '';
         console.warn('[Keyboard Pro] Duplikat-Löschen fehlgeschlagen:', {
@@ -1407,6 +1686,7 @@
         dupElements.statusText.dataset.tone = dupState.lastStatusTone;
       }
     } finally {
+      dupState.actionAbortController = null;
       dupState.deleting = false;
       if (wasOpen && dupDialogEl) {
         dupDialogEl.removeAttribute('data-instant-close');
@@ -1414,6 +1694,102 @@
         syncDupViewNotice();
         renderDuplicateResults();
         dupDialogEl.showModal();
+      }
+      if (finalToast) {
+        showToast(finalToast.message, finalToast.tone);
+      }
+    }
+  }
+
+  /**
+   * Markiert ausgewählte Fotos im Raster und öffnet den Google-Fotos-Albumdialog,
+   * damit sie gesammelt in ein Album gelegt werden können.
+   */
+  async function addPhotosToAlbumFromScanner(targets) {
+    if (dupState.deleting || !targets || targets.length === 0) return;
+    if (typeof actions.addGridPhotosToAlbum !== 'function') {
+      showToast('⚠️ Album-Aktion nicht verfügbar', 'warning');
+      return;
+    }
+
+    dupState.deleting = true;
+    dupState.confirmBatch = false;
+    dupState.confirmGroupId = null;
+    dupState.confirmSelectedDelete = false;
+    const ac = new AbortController();
+    dupState.actionAbortController = ac;
+
+    const wasOpen = Boolean(dupDialogEl?.open);
+    if (wasOpen && dupDialogEl) {
+      dupDialogEl.setAttribute('data-instant-close', 'true');
+      dupDialogEl.removeAttribute('data-closing');
+      dupDialogEl.close();
+      await new Promise((r) => setTimeout(r, 140));
+    }
+
+    let keepClosedForAlbumPicker = false;
+    let finalToast = null;
+
+    try {
+      const res = await actions.addGridPhotosToAlbum(targets, {
+        signal: ac.signal,
+        onProgress: ({ phase, index, total, selected, scrollPct }) => {
+          if (phase === 'sweeping') {
+            const pctText = Number.isFinite(scrollPct) ? ` (${scrollPct} %)` : '';
+            showToast(`☑ Durchsuche Raster & markiere… ${selected}/${total}${pctText} · Esc = Stopp`, 'info');
+          } else if (phase === 'selecting') {
+            showToast(`☑ Markiere Foto ${index}/${total} für Album…`, 'info');
+          }
+        },
+      });
+
+      if (res?.ok) {
+        keepClosedForAlbumPicker = true;
+        const remainingHint =
+          res.remainingCount > 0 ? ` (${res.remainingCount} übrig)` : '';
+        dupState.lastStatusTone = 'success';
+        dupState.lastStatusText = res.albumDialogOpened
+          ? `${res.selectedCount} Foto(s) markiert – Album im Dialog wählen oder neu erstellen${remainingHint}.`
+          : `${res.selectedCount} Foto(s) markiert – bitte Album-Ziel bestätigen${remainingHint}.`;
+        finalToast = {
+          message: `📁 ${res.selectedCount} Foto(s) markiert – Album wählen oder neu erstellen (g öffnet Filter erneut)${remainingHint}`,
+          tone: 'success',
+        };
+      } else {
+        dupState.lastStatusTone = res?.aborted ? 'info' : 'warning';
+        dupState.lastStatusText = res?.aborted
+          ? 'Album-Aktion abgebrochen (Esc).'
+          : res?.message || 'Konnte Fotos nicht für Album markieren.';
+        finalToast = {
+          message: dupState.lastStatusText,
+          tone: dupState.lastStatusTone,
+        };
+      }
+
+      if (dupElements?.statusText) {
+        dupElements.statusText.textContent = dupState.lastStatusText;
+        dupElements.statusText.dataset.tone = dupState.lastStatusTone;
+      }
+    } catch (err) {
+      console.error('[Keyboard Pro] Album-Aktion Fehler:', err);
+      dupState.lastStatusTone = 'warning';
+      dupState.lastStatusText = `Album-Aktion fehlgeschlagen: ${err?.message || err}`;
+      finalToast = {
+        message: '⚠️ Fehler beim Markieren für Album',
+        tone: 'warning',
+      };
+    } finally {
+      dupState.actionAbortController = null;
+      dupState.deleting = false;
+      if (wasOpen && dupDialogEl && !keepClosedForAlbumPicker) {
+        dupDialogEl.removeAttribute('data-instant-close');
+        dupDialogEl.removeAttribute('data-closing');
+        syncDupViewNotice();
+        renderDuplicateResults();
+        dupDialogEl.showModal();
+      } else if (dupDialogEl) {
+        dupDialogEl.removeAttribute('data-instant-close');
+        dupDialogEl.removeAttribute('data-closing');
       }
       if (finalToast) {
         showToast(finalToast.message, finalToast.tone);
@@ -1465,7 +1841,7 @@
       batchBtn.textContent = `🗑 Alle späteren Duplikate löschen (${exactDelCount})`;
     }
 
-    confirmBar.hidden = !(showBatch && dupState.confirmBatch);
+    confirmBar.hidden = !(showBatch && dupState.confirmBatch && !dupState.confirmSelectedDelete);
     if (!confirmBar.hidden) {
       confirmText.textContent = `Wirklich ${exactDelCount} spätere Duplikat(e) in den Papierkorb verschieben?`;
     }
@@ -1479,6 +1855,7 @@
         ? 'Scan läuft…'
         : 'Noch kein Scan durchgeführt. Wähle einen Bereich und klicke auf „Scan starten“.';
       body.appendChild(empty);
+      syncSelectionUIInPlace();
       return;
     }
 
@@ -1491,10 +1868,12 @@
           ? 'Keine exakt identischen Fotos im gescannten Bereich gefunden.'
           : 'Keine sehr ähnlichen Fotos bei dieser Empfindlichkeit gefunden.';
       body.appendChild(empty);
+      syncSelectionUIInPlace();
       return;
     }
 
-    groups.forEach((group, gIdx) => {
+    const visibleGroups = groups.slice(0, dupState.visibleGroupLimit);
+    visibleGroups.forEach((group, gIdx) => {
       const groupEl = document.createElement('section');
       groupEl.className = 'gpkp-dup-group';
 
@@ -1519,6 +1898,26 @@
 
       const groupActions = document.createElement('div');
       groupActions.className = 'gpkp-dup-group-actions';
+
+      const toggleGroupBtn = document.createElement('button');
+      toggleGroupBtn.type = 'button';
+      toggleGroupBtn.className = 'gpkp-dup-btn';
+      toggleGroupBtn.dataset.groupSelectId = group.id;
+      toggleGroupBtn.disabled = Boolean(dupState.scanning || dupState.deleting);
+      toggleGroupBtn.addEventListener('click', () => {
+        if (dupState.scanning || dupState.deleting) return;
+        const allInGroup =
+          group.items.length > 0 &&
+          group.items.every((m) => dupState.selectedPhotoIds.has(m.photoId));
+        if (allInGroup) {
+          for (const m of group.items) dupState.selectedPhotoIds.delete(m.photoId);
+        } else {
+          for (const m of group.items) dupState.selectedPhotoIds.add(m.photoId);
+        }
+        if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+        syncSelectionUIInPlace();
+      });
+
       const deleteGroupBtn = document.createElement('button');
       deleteGroupBtn.type = 'button';
       deleteGroupBtn.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
@@ -1526,10 +1925,11 @@
       deleteGroupBtn.disabled = Boolean(dupState.scanning || dupState.deleting);
       deleteGroupBtn.addEventListener('click', () => {
         dupState.confirmBatch = false;
+        dupState.confirmSelectedDelete = false;
         dupState.confirmGroupId = group.id;
         renderDuplicateResults();
       });
-      groupActions.appendChild(deleteGroupBtn);
+      groupActions.append(toggleGroupBtn, deleteGroupBtn);
 
       head.append(titleWrap, groupActions);
       groupEl.appendChild(head);
@@ -1572,17 +1972,52 @@
       grid.className = 'gpkp-dup-grid';
 
       for (const item of group.items) {
+        const isSelected = dupState.selectedPhotoIds.has(item.photoId);
         const card = document.createElement('article');
         card.className = 'gpkp-dup-card';
+        card.dataset.photoId = item.photoId;
+        card.dataset.selected = String(isSelected);
         if (group.category === 'exact') {
           card.dataset.role = item.role;
         }
+
+        const checkLabel = document.createElement('label');
+        checkLabel.className = 'gpkp-dup-card-check';
+        const checkInput = document.createElement('input');
+        checkInput.type = 'checkbox';
+        checkInput.className = 'gpkp-dup-check-input';
+        checkInput.checked = isSelected;
+        checkInput.disabled = Boolean(dupState.scanning || dupState.deleting);
+        checkInput.addEventListener('change', () => {
+          if (dupState.scanning || dupState.deleting) return;
+          if (checkInput.checked) {
+            dupState.selectedPhotoIds.add(item.photoId);
+          } else {
+            dupState.selectedPhotoIds.delete(item.photoId);
+            if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+          }
+          syncSelectionUIInPlace();
+        });
+        const checkSpan = document.createElement('span');
+        checkSpan.textContent = 'Auswählen';
+        checkLabel.append(checkInput, checkSpan);
+        card.appendChild(checkLabel);
 
         const img = document.createElement('img');
         img.className = 'gpkp-dup-thumb';
         img.src = item.thumbUrl;
         img.alt = item.displayDate || 'Foto';
         img.loading = 'lazy';
+        img.addEventListener('click', () => {
+          if (dupState.scanning || dupState.deleting) return;
+          if (dupState.selectedPhotoIds.has(item.photoId)) {
+            dupState.selectedPhotoIds.delete(item.photoId);
+            if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+          } else {
+            dupState.selectedPhotoIds.add(item.photoId);
+          }
+          syncSelectionUIInPlace();
+        });
         card.appendChild(img);
 
         if (group.category === 'exact') {
@@ -1651,6 +2086,34 @@
       groupEl.appendChild(grid);
       body.appendChild(groupEl);
     });
+
+    if (groups.length > visibleGroups.length) {
+      const moreBar = document.createElement('div');
+      moreBar.className = 'gpkp-dup-more-bar';
+
+      const loadMoreBtn = document.createElement('button');
+      loadMoreBtn.type = 'button';
+      loadMoreBtn.className = 'gpkp-dup-btn';
+      loadMoreBtn.textContent = `Weitere Gruppen laden (${visibleGroups.length} von ${groups.length})`;
+      loadMoreBtn.addEventListener('click', () => {
+        dupState.visibleGroupLimit += 60;
+        renderDuplicateResults();
+      });
+
+      const showAllBtn = document.createElement('button');
+      showAllBtn.type = 'button';
+      showAllBtn.className = 'gpkp-dup-btn';
+      showAllBtn.textContent = `Alle ${groups.length} anzeigen`;
+      showAllBtn.addEventListener('click', () => {
+        dupState.visibleGroupLimit = groups.length;
+        renderDuplicateResults();
+      });
+
+      moreBar.append(loadMoreBtn, showAllBtn);
+      body.appendChild(moreBar);
+    }
+
+    syncSelectionUIInPlace();
   }
 
   async function runDuplicateScan({ incremental = false } = {}) {
@@ -1673,6 +2136,7 @@
 
     if (!useIncremental) {
       dupState.manualKeepIds.clear();
+      dupState.selectedPhotoIds.clear();
     }
 
     dupState.abortController?.abort();
@@ -1681,6 +2145,8 @@
     dupState.scanning = true;
     dupState.confirmBatch = false;
     dupState.confirmGroupId = null;
+    dupState.confirmSelectedDelete = false;
+    dupState.visibleGroupLimit = 60;
     dupState.lastStatusTone = 'info';
     dupState.cacheLoadedScope = getDupCacheScopeKey();
     dupElements.progressFill.style.width = '0%';
@@ -1860,6 +2326,12 @@
 
   function onKeyDown(event) {
     if (actions.syntheticEvents.has(event)) return;
+    if (dupState.deleting && dupState.actionAbortController && event.key === 'Escape') {
+      dupState.actionAbortController.abort();
+      consume(event);
+      showToast('⏹ Aktion abgebrochen', 'info');
+      return;
+    }
     if (event.isComposing || event.keyCode === 229) return;
     if (!settings.enabled) return;
 

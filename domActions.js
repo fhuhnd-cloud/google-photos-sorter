@@ -293,35 +293,41 @@
       excludeNav: true,
     },
 
-    // Als Top-Foto festlegen (d)
+    // Als Top-Foto festlegen (t)
     setTopPickBtn: {
       labels: [
         'Als Top-Foto festlegen',
         'Top-Foto festlegen',
         'Als beste Aufnahme festlegen',
         'Als Top-Auswahl festlegen',
+        'Als Titelbild festlegen',
+        'Als Hauptfoto festlegen',
         'Top-Foto',
         'Set as top pick',
         'Make top pick',
         'Pick as top photo',
+        'Set as cover',
         'Top pick',
       ],
-      contains: ['als top-foto', 'top-foto festlegen', 'beste aufnahme', 'top pick'],
+      contains: ['als top-foto', 'top-foto festlegen', 'beste aufnahme', 'titelbild festlegen', 'hauptfoto festlegen', 'top pick', 'set as cover'],
       exclude: ['abbrechen', 'cancel'],
       roles: '[role="menuitem"], [role="option"], button, [role="button"]',
       matchText: true,
       excludeNav: true,
     },
 
-    // Nur dieses Foto behalten / Rest des Stapels löschen (⇧+D)
+    // Nur dieses Foto behalten / Rest des Stapels löschen (r)
     keepOnlyThisBtn: {
       labels: [
         'Dieses behalten, Rest löschen',
         'Dieses Foto behalten, Rest löschen',
         'Dieses behalten und Rest löschen',
+        'Behalten, Rest löschen',
         'Nur dieses behalten',
         'Nur dieses Foto behalten',
         'Nur diese behalten',
+        'Andere löschen',
+        'Übrige löschen',
         'Rest löschen',
         'Keep this, delete rest',
         'Keep this photo, delete rest',
@@ -335,6 +341,8 @@
         'behalten und rest',
         'nur dieses behalten',
         'nur dieses foto behalten',
+        'andere löschen',
+        'übrige löschen',
         'keep this, delete rest',
         'keep only this',
         'delete rest',
@@ -467,7 +475,7 @@
   function isExtensionElement(el) {
     if (!el || el.nodeType !== 1) return false;
     return Boolean(
-      el.closest('#gpkp-status-badge, #gpkp-toast-region, #gpkp-hud-dialog, #gpkp-album-filter-wrap, [data-gpkp-ui]')
+      el.closest('#gpkp-status-badge, #gpkp-toast-region, #gpkp-hud-dialog, #gpkp-dup-dialog, #gpkp-album-filter-wrap, [data-gpkp-ui]')
     );
   }
 
@@ -2289,75 +2297,183 @@
     };
   }
 
+  const SUBMENU_MORE_SPEC = {
+    labels: ['Mehr', 'Weitere Optionen', 'Weitere Aktionen', 'More', 'More options', 'More actions'],
+    contains: ['weitere optionen', 'more options', 'weitere aktionen', 'more actions'],
+    exclude: [],
+    roles: '[role="menuitem"], [role="option"], button, [role="button"]',
+    matchText: true,
+    excludeNav: true,
+  };
+
   /**
-   * Sucht nach Hover über dem aktiven Stapel-Thumbnail den dazugehörigen Menü-Button (Drei-Punkte-Menü)
-   * und klickt den gewünschten Eintrag im geöffneten Menü an.
+   * Sammelt potenzielle Drei-Punkte-Menü-Buttons am unteren Stapel-Filmstrip in strikter Priorität
+   * (akzeptiert explizit `opacity: 0` Hover-Buttons, schließt obere Toolbar-Buttons bewusst aus).
+   */
+  function collectFilmstripMenuTriggers(strip, activeItem) {
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const thumbSet = new Set(strip.items);
+    const activeRect = activeItem.getBoundingClientRect();
+    const activeCx = activeRect.left + activeRect.width / 2;
+
+    const seen = new Set();
+    const ordered = [];
+
+    const isTriggerCandidate = (btn) => {
+      if (!btn || seen.has(btn) || thumbSet.has(btn)) return false;
+      if (isExtensionElement(btn) || isNavElement(btn)) return false;
+      if (btn.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return false;
+      if (!isElementUsable(btn, { ignoreViewport: true })) return false;
+      return true;
+    };
+
+    const scoreTrigger = (btn) => {
+      let score = 0;
+      const lbl = normalize(getPrimaryLabel(btn));
+      const hasPopup = btn.getAttribute('aria-haspopup') === 'menu' || btn.getAttribute('aria-haspopup') === 'true';
+      if (hasPopup) score += 45;
+      if (btn.getAttribute('aria-expanded') !== null) score += 25;
+      if (lbl && (SELECTORS.stackOptionsBtn.labels.map(normalize).includes(lbl) || lbl.includes('option') || lbl.includes('menü') || lbl.includes('menu'))) {
+        score += 35;
+      }
+      const r = btn.getBoundingClientRect();
+      const dist = Math.abs(r.left + r.width / 2 - activeCx);
+      score -= Math.min(30, dist / 25);
+      return score;
+    };
+
+    const addBucket = (elements) => {
+      const unique = Array.from(elements).filter(isTriggerCandidate);
+      unique.sort((a, b) => scoreTrigger(b) - scoreTrigger(a));
+      for (const el of unique) {
+        seen.add(el);
+        ordered.push(el);
+      }
+    };
+
+    // Priorität 1: innerhalb des aktiven Thumbnails oder seiner direkten Wrapper (1–2 Ebenen)
+    const tier1 = [];
+    for (const root of [activeItem, activeItem.parentElement, activeItem.parentElement?.parentElement]) {
+      if (!root || root === document.body || root === document.documentElement) continue;
+      // Keine Container durchsuchen, die mehrere Thumbnails enthalten (die kommen in Priorität 2)
+      const containedThumbs = strip.items.filter((t) => root.contains(t)).length;
+      if (root !== activeItem && containedThumbs > 1) continue;
+      tier1.push(...root.querySelectorAll('button, [role="button"]'));
+    }
+    addBucket(tier1);
+
+    // Priorität 2: innerhalb des Filmstrip-Containers oder seines direkten Elterncontainers
+    const tier2 = [];
+    for (const root of [strip.container, strip.container?.parentElement]) {
+      if (!root || root === document.body || root === document.documentElement) continue;
+      tier2.push(...root.querySelectorAll('button, [role="button"]'));
+    }
+    addBucket(tier2);
+
+    // Priorität 3: beliebige Buttons in den unteren 42% des Viewports (verhindert Auswahl der oberen Toolbar!)
+    const tier3 = Array.from(document.querySelectorAll('button, [role="button"]')).filter((btn) => {
+      if (!isTriggerCandidate(btn)) return false;
+      const r = btn.getBoundingClientRect();
+      return r.top >= vh * 0.58;
+    });
+    addBucket(tier3);
+
+    return ordered;
+  }
+
+  /**
+   * Sucht nach Hover über dem aktiven Stapel-Thumbnail den dazugehörigen Menü-Button
+   * (inkl. 2-stufigem Untermenü wie „Mehr“ → „Dieses behalten, Rest löschen“).
    */
   async function openThumbnailMenuAndClick(strip, itemSpec) {
     if (!strip || !strip.items || strip.items.length === 0) return { ok: false };
     const activeIdx = findActiveStackIndex(strip);
     const activeItem = strip.items[activeIdx];
-    const thumbSet = new Set(strip.items);
 
     simulateHover(activeItem);
-    if (activeItem.parentElement) {
-      simulateHover(activeItem.parentElement);
+    if (activeItem.parentElement) simulateHover(activeItem.parentElement);
+    if (activeItem.parentElement?.parentElement && activeItem.parentElement.parentElement !== document.body) {
+      simulateHover(activeItem.parentElement.parentElement);
     }
 
-    const menuTrigger = await waitForCondition(
+    // Kurz warten, damit Hover-basierte Drei-Punkte-Buttons ins DOM gerendert werden
+    const triggers = await waitForCondition(
       () => {
-        // Zuerst im aktiven Thumbnail selbst suchen
-        const innerBtn = findBestElement(SELECTORS.stackOptionsBtn, { root: activeItem });
-        if (innerBtn && !thumbSet.has(innerBtn)) return innerBtn;
-
-        const innerAny = Array.from(activeItem.querySelectorAll('button, [role="button"]')).find(
-          (b) => !thumbSet.has(b) && isElementUsable(b, { ignoreViewport: true })
-        );
-        if (innerAny) return innerAny;
-
-        // Danach im gesamten Filmstrip-Container (z. B. Overlay-Menübutton rechts am Streifen)
-        const stripBtn = findBestElement(SELECTORS.stackOptionsBtn, { root: strip.container });
-        if (stripBtn && !thumbSet.has(stripBtn)) return stripBtn;
-
-        return null;
+        const list = collectFilmstripMenuTriggers(strip, activeItem);
+        return list.length > 0 ? list : null;
       },
-      { root: strip.container, timeoutMs: 180 }
+      { root: strip.container?.parentElement || document.body, timeoutMs: 220 }
     );
 
-    if (!menuTrigger) {
+    if (!triggers || triggers.length === 0) {
       return { ok: false, reason: 'thumb-menu-trigger-not-found' };
     }
 
-    const beforeMenus = new Set(getOpenMenus());
-    simulateClick(menuTrigger);
+    const maxTries = Math.min(3, triggers.length);
+    for (let i = 0; i < maxTries; i++) {
+      const trigger = triggers[i];
+      const beforeMenus = new Set(getOpenMenus());
+      simulateClick(trigger);
 
-    const match = await waitForCondition(
-      () => {
-        const menus = getOpenMenus();
-        const ordered = [
-          ...menus.filter((m) => !beforeMenus.has(m)),
-          ...menus.filter((m) => beforeMenus.has(m)),
-        ];
-        for (const menu of ordered) {
-          const item = findBestElement(itemSpec, { root: menu });
-          if (item) return { menu, item };
+      const openedMenu = await waitForCondition(
+        () => {
+          const menus = getOpenMenus();
+          const fresh = menus.filter((m) => !beforeMenus.has(m));
+          if (fresh.length > 0) return fresh[fresh.length - 1];
+          return menus.length > 0 ? menus[menus.length - 1] : null;
+        },
+        { timeoutMs: 900 }
+      );
+
+      if (!openedMenu) continue;
+
+      let item = findBestElement(itemSpec, { root: openedMenu });
+      if (item) {
+        simulateClick(item);
+        return { ok: true, element: item, label: getPrimaryLabel(item) };
+      }
+
+      // 2-stufiges Untermenü prüfen (z. B. „Mehr“ / „More“ → gewünschter Eintrag)
+      const subMore = findBestElement(SUBMENU_MORE_SPEC, { root: openedMenu });
+      if (subMore) {
+        const prevMenus = new Set(getOpenMenus());
+        simulateHover(subMore);
+        simulateClick(subMore);
+
+        const subMatch = await waitForCondition(
+          () => {
+            const menus = getOpenMenus();
+            const orderedMenus = [
+              ...menus.filter((m) => !prevMenus.has(m)),
+              ...menus.filter((m) => prevMenus.has(m)),
+            ];
+            for (const m of orderedMenus) {
+              const found = findBestElement(itemSpec, { root: m });
+              if (found) return found;
+            }
+            return null;
+          },
+          { timeoutMs: 900 }
+        );
+
+        if (subMatch) {
+          simulateClick(subMatch);
+          return { ok: true, element: subMatch, label: getPrimaryLabel(subMatch) };
         }
-        return null;
-      },
-      { timeoutMs: 2000 }
-    );
+      }
 
-    if (!match) {
+      // Falsches Menü sauber schließen und nächsten Kandidaten probieren
       dispatchSyntheticKey('Escape', 'Escape', 27, document.activeElement || document.body);
-      return { ok: false, reason: 'thumb-menu-item-not-found' };
+      await waitForCondition(() => !openedMenu.isConnected || !isElementUsable(openedMenu, { ignoreViewport: true }), {
+        timeoutMs: 180,
+      });
     }
 
-    simulateClick(match.item);
-    return { ok: true, element: match.item, label: getPrimaryLabel(match.item) };
+    return { ok: false, reason: 'thumb-menu-item-not-found' };
   }
 
   /**
-   * Setzt im geöffneten Stapel das aktuelle Foto als Top-Foto (`d`) oder behält nur dieses (`⇧+D`).
+   * Setzt im geöffneten Stapel das aktuelle Foto als Top-Foto (`t`) oder behält nur dieses (`r`).
    */
   async function handleTopPick({ mode = 'setTopPick', autoConfirmDelete = true } = {}) {
     const keepOnly = mode === 'keepOnlyThis';
@@ -2370,7 +2486,7 @@
       triggered = true;
     }
 
-    // Schritt 2: Thumbnail-Hover-Menü im aktiven Filmstrip-Element ausprobieren
+    // Schritt 2: Untere Filmstrip-Hover-Menüs zuerst prüfen (nie die obere Toolbar vorziehen!)
     if (!triggered) {
       const strip = findOpenStackStrip();
       if (strip && strip.items.length >= 2) {
@@ -2379,7 +2495,7 @@
       }
     }
 
-    // Schritt 3: Globales Stapel-Optionsmenü / Weitere Optionen
+    // Schritt 3: Globales Stapel-Optionsmenü / Weitere Optionen als letzter Fallback
     if (!triggered) {
       const menuRes = await openMenuAndClick(SELECTORS.stackOptionsBtn, spec);
       triggered = menuRes.ok;
@@ -2754,6 +2870,245 @@
     return rows.length;
   }
 
+  // ---------------------------------------------------------------------------
+  // Raster-Scanner & Lösch-Helfer (für Duplikat- & Ähnlichkeits-Filter)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Sucht den scrollbaren Container des Google-Fotos-Rasters.
+   */
+  function findGridScrollContainer() {
+    const sampleLink = Array.from(document.querySelectorAll('a[href*="/photo/"]')).find(
+      (a) => !isExtensionElement(a) && !isNavElement(a) && !a.closest('[role="dialog"], [role="menu"]')
+    );
+
+    let cur = sampleLink?.parentElement || null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const style = window.getComputedStyle(cur);
+      const oy = String(style?.overflowY || '');
+      if (
+        (oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+        cur.scrollHeight > cur.clientHeight + 40
+      ) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+
+    return document.scrollingElement || document.documentElement || document.body;
+  }
+
+  function findNearestSectionDate(tile) {
+    let cur = tile;
+    for (let depth = 0; depth < 6 && cur && cur !== document.body; depth++) {
+      let sib = cur.previousElementSibling;
+      let steps = 0;
+      while (sib && steps < 6) {
+        if (sib.matches?.('h1, h2, h3, [role="heading"]')) {
+          const text = (sib.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text) return text;
+        }
+        const nestedHeading = sib.querySelector?.('h1, h2, h3, [role="heading"]');
+        if (nestedHeading) {
+          const text = (nestedHeading.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text) return text;
+        }
+        sib = sib.previousElementSibling;
+        steps++;
+      }
+      cur = cur.parentElement;
+    }
+    return '';
+  }
+
+  /**
+   * Sammelt alle aktuell im Raster sichtbaren bzw. gemounteten Foto-Kacheln.
+   */
+  function collectVisibleGridPhotos(scrollContainer) {
+    const sc = scrollContainer || findGridScrollContainer();
+    const scrollTop = sc ? sc.scrollTop || 0 : 0;
+    const links = Array.from(document.querySelectorAll('a[href*="/photo/"]'));
+    const results = [];
+    const seenIds = new Set();
+
+    for (const tile of links) {
+      if (isExtensionElement(tile) || isNavElement(tile)) continue;
+      if (tile.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
+      if (!isElementUsable(tile, { ignoreViewport: true })) continue;
+
+      const href = String(tile.getAttribute('href') || '');
+      const photoId = extractPhotoIdFromUrl(href);
+      if (!photoId || seenIds.has(photoId)) continue;
+
+      const thumbUrl = getElementMediaUrl(tile) || getElementMediaUrl(tile.parentElement);
+      if (!thumbUrl) continue;
+
+      const ariaLabel =
+        tile.getAttribute('aria-label') ||
+        tile.querySelector('img')?.getAttribute('aria-label') ||
+        tile.closest('[aria-label]')?.getAttribute('aria-label') ||
+        '';
+      const sectionDate = findNearestSectionDate(tile);
+
+      seenIds.add(photoId);
+      results.push({
+        photoId,
+        href,
+        thumbUrl,
+        ariaLabel,
+        sectionDate,
+        scrollTop,
+      });
+    }
+
+    return results;
+  }
+
+  /**
+   * Wechselt aus der Einzelbild-Ansicht zurück in die Rasteransicht.
+   */
+  function exitPhotoViewToGrid() {
+    const buttons = Array.from(document.querySelectorAll('button, [role="button"], a[href]')).filter((el) => {
+      if (isExtensionElement(el) || !isElementUsable(el, { ignoreViewport: true })) return false;
+      const r = el.getBoundingClientRect();
+      return r.top < 120 && r.left < 140;
+    });
+
+    const backBtn = buttons.find((el) => {
+      const lbl = normalize(getPrimaryLabel(el));
+      return (
+        lbl === 'zurück' ||
+        lbl === 'back' ||
+        lbl === 'ansicht beenden' ||
+        lbl === 'schließen' ||
+        lbl === 'close' ||
+        lbl.startsWith('zurück ') ||
+        lbl.startsWith('back ')
+      );
+    });
+
+    if (backBtn) {
+      simulateClick(backBtn);
+      return { ok: true, message: '↩️ Zurück zur Rasteransicht', tone: 'info' };
+    }
+
+    if (typeof window.history?.back === 'function') {
+      window.history.back();
+      return { ok: true, message: '↩️ Zurück zur Rasteransicht', tone: 'info' };
+    }
+
+    return { ok: false, message: '⚠️ Konnte nicht zur Rasteransicht zurückkehren', tone: 'warning' };
+  }
+
+  function findGridTileLink(photoId) {
+    const links = Array.from(document.querySelectorAll('a[href*="/photo/"]'));
+    return (
+      links.find((a) => {
+        if (isExtensionElement(a) || a.closest('[role="dialog"], [role="menu"]')) return false;
+        return extractPhotoIdFromUrl(String(a.getAttribute('href') || '')) === photoId;
+      }) || null
+    );
+  }
+
+  function findTileCheckbox(tile) {
+    let cur = tile;
+    for (let depth = 0; depth < 4 && cur && cur !== document.body; depth++) {
+      const photoLinks = cur.querySelectorAll('a[href*="/photo/"]');
+      if (photoLinks.length > 1) break;
+
+      const cb = Array.from(cur.querySelectorAll('[role="checkbox"], input[type="checkbox"], button, [role="button"]')).find(
+        (el) => {
+          if (el === tile || isExtensionElement(el)) return false;
+          if (!isElementUsable(el, { ignoreViewport: true })) return false;
+          if (el.getAttribute('role') === 'checkbox' || el.tagName === 'INPUT') return true;
+          const lbl = normalize(getPrimaryLabel(el));
+          return lbl.startsWith('auswählen') || lbl.startsWith('select') || lbl.includes('foto auswählen') || lbl.includes('select photo');
+        }
+      );
+      if (cb) return { wrapper: cur, checkbox: cb };
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  /**
+   * Löscht ein bestimmtes Foto aus dem Google-Fotos-Raster anhand seiner `photoId`:
+   * - Pfad A: Im Raster per Checkbox auswählen → Papierkorb (bleibt in der Rasteransicht).
+   * - Pfad B (Fallback): Foto öffnen → löschen → zurück ins Raster.
+   */
+  async function deleteGridPhotoById(photoId, { scrollTop = null, autoConfirm = true } = {}) {
+    if (!photoId) {
+      return { ok: false, message: '⚠️ Ungültige Foto-ID', tone: 'warning' };
+    }
+
+    let tile = findGridTileLink(photoId);
+    if (!tile && scrollTop !== null && scrollTop !== undefined) {
+      const sc = findGridScrollContainer();
+      const offsets = [scrollTop, Math.max(0, scrollTop - 400), scrollTop + 400];
+      for (const targetTop of offsets) {
+        if (sc) {
+          sc.scrollTop = targetTop;
+          sc.dispatchEvent?.(new Event('scroll'));
+        }
+        tile = await waitForCondition(() => findGridTileLink(photoId), { timeoutMs: 700 });
+        if (tile) break;
+      }
+    }
+
+    if (!tile) {
+      return {
+        ok: false,
+        message: '⚠️ Foto im Raster nicht gefunden (ggf. bereits gelöscht)',
+        tone: 'warning',
+      };
+    }
+
+    tile.scrollIntoView?.({ block: 'center' });
+    simulateHover(tile);
+    if (tile.parentElement) simulateHover(tile.parentElement);
+
+    // Pfad A: Checkbox-Auswahl im Raster
+    const cbInfo = await waitForCondition(() => findTileCheckbox(tile), { timeoutMs: 250 });
+    if (cbInfo) {
+      const { wrapper, checkbox } = cbInfo;
+      simulateHover(wrapper);
+      if (checkbox.getAttribute('aria-checked') !== 'true' && !checkbox.checked) {
+        simulateClick(checkbox);
+        await waitForCondition(
+          () => checkbox.getAttribute('aria-checked') === 'true' || checkbox.checked === true,
+          { timeoutMs: 400 }
+        );
+      }
+
+      const delRes = await deletePhoto({ autoConfirm });
+      if (delRes.ok) {
+        return delRes;
+      }
+      // Falls Löschen über Checkbox fehlgeschlagen ist, Auswahl zurücknehmen und Pfad B versuchen
+      if (checkbox.getAttribute('aria-checked') === 'true' || checkbox.checked === true) {
+        simulateClick(checkbox);
+      }
+    }
+
+    // Pfad B: Foto öffnen → löschen → zurück zur Rasteransicht
+    simulateClick(tile);
+    const readyToDelete = await waitForCondition(() => findBestElement(SELECTORS.deleteBtn), {
+      timeoutMs: 2500,
+    });
+    if (!readyToDelete) {
+      return {
+        ok: false,
+        message: '⚠️ Löschbutton im geöffneten Foto nicht gefunden',
+        tone: 'warning',
+      };
+    }
+
+    const delRes = await deletePhoto({ autoConfirm });
+    await new Promise((r) => setTimeout(r, 120));
+    exitPhotoViewToGrid();
+    return delRes;
+  }
+
   globalThis.GPKPActions = {
     SELECTORS,
     syntheticEvents,
@@ -2779,6 +3134,10 @@
     handleTopPick,
     triggerUndo,
     toggleZoom,
+    findGridScrollContainer,
+    collectVisibleGridPhotos,
+    exitPhotoViewToGrid,
+    deleteGridPhotoById,
     debugScanLabels,
   };
 })();

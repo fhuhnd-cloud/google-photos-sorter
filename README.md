@@ -30,26 +30,40 @@ Eine schlanke **Chrome-Erweiterung (Manifest V3)** für ultraschnelles Aussortie
 | --- | --- |
 | `←` / `→` | Vorheriges / Nächstes Foto |
 | `↑` / `↓` | Foto-Stapel (Stack) öffnen bzw. durch Fotos im Stapel navigieren |
-| `d` | Aktuelles Foto als **Top-Foto** des Stapels festlegen |
-| `⇧+D` (großes `D`) | Alle anderen Fotos im Stapel löschen (**nur dieses behalten**) |
+| `t` | Aktuelles Foto als **Top-Foto** des Stapels festlegen |
+| `r` | Alle anderen Fotos im Stapel löschen (**nur dieses behalten**) |
 | `a` | „Zum Album hinzufügen“-Dialog öffnen (mit `↑`/`↓` wählen, `Enter` bestätigen) |
 | `s` | Archivieren (direkt oder über „Weitere Optionen → Archivieren“) |
 | `f` | Als Favorit markieren / aus Favoriten entfernen |
 | `Entf` / `⌫` | Foto ohne Rückfrage in den Papierkorb verschieben |
-| `Z` / `Strg+Z` | „Rückgängig“-Button im Google-Fotos-Snackbar anklicken |
 | `Leertaste` | Zoom umschalten (Rein- und Rauszoomen; bei Videos Play/Pause nativ) |
+| `g` | **Duplikat- & Ähnlichkeits-Filter** öffnen (2 getrennte Kategorien) |
+| `Z` / `Strg+Z` | „Rückgängig“-Button im Google-Fotos-Snackbar anklicken |
 | `?` | Kompaktes Shortcut-Overlay (HUD) ein- / ausblenden |
+
+> **Hinweis zu `t` / `r` (Foto-Stapel):** Die früheren Tasten `d` / `⇧+D` kollidierten mit Google Fotos’ nativen Tastenkürzeln und wurden durch das freie `t` (Top-Foto) und `r` (Nur dieses behalten, Rest löschen — `⇧+R` bleibt für natives Drehen frei) ersetzt.
 
 > **Hinweis zu `a` (Zum Album hinzufügen):** In jedem geöffneten Album-Dialog oder -Menü (auch manuell geöffnet oder mit eigenem Suchfeld) kannst du direkt mit `↑`/`↓` (bzw. `Pos1`/`Ende`) durch die Einträge navigieren und mit `Enter` bestätigen. Falls Google Fotos kein eigenes Suchfeld anzeigt, blendet die Erweiterung automatisch eine Schnellfilter-Leiste ein.
 
-> **Hinweis zu Foto-Stapeln (`↑`/`↓`, `d`, `⇧+D`):** Erkennt sowohl semantische Stapel-Leisten als auch den visuellen Filmstreifen am unteren Bildschirmrand (inkl. Hover-Menü pro Thumbnail).
+---
+
+## Duplikat- & Ähnlichkeits-Filter (`g` oder Popup)
+
+Komplett lokal im Browser (per Service Worker `background.js` mit `OffscreenCanvas` — keine externen Server, keine Google Photos API):
+
+1. Öffne die **Rasteransicht** auf `photos.google.com` und drücke `g` (oder klicke im Popup auf **„Duplikate & Ähnliche filtern“**).
+2. Wähle den Scan-Bereich (**Aktuelle Ansicht** oder **Auto-Scroll** für 100 / 250 / 500 / 1000 Fotos) und starte den Scan.
+3. Ergebnisse erscheinen in **zwei getrennten Tabs**:
+   - **Exakt identisch:** Die Erweiterung vergleicht Aufnahmezeitpunkte (DE & EN), markiert automatisch das Foto mit dem **früheren Zeitstempel** als *Behalten* und die späteren Kopien als *Späteres Duplikat*. Über **„Alle späteren Duplikate löschen“** (mit Sicherheits-Rückfrage) oder pro Foto kannst du sie in den Papierkorb verschieben — oder mit *Stattdessen behalten* das Original tauschen.
+   - **Sehr ähnlich:** Zeigt Serienaufnahmen und fast gleiche Ausschnitte getrennt mit Ähnlichkeits-Prozentwert und einstellbarer Empfindlichkeit (*Streng* / *Standard* / *Locker*). Du entscheidest selbst per *Löschen* oder *Nur dieses behalten*.
 
 ---
 
 ## Einstellungen im Popup
 
 - **Erweiterung aktiv:** Pausiert oder aktiviert alle Shortcuts mit einem Klick.
-- **Lösch-Bestätigung automatisch klicken:** Standardmäßig **aktiv** – überspringt Rückfragen bei `Entf` / `⌫` sowie bei `⇧+D` („Dieses behalten, Rest löschen“). Auf Wunsch im Popup abschaltbar.
+- **Duplikate & Ähnliche filtern:** Öffnet das 2-Kategorien-Scanner-Overlay im aktuellen Tab.
+- **Lösch-Bestätigung automatisch klicken:** Standardmäßig **aktiv** – überspringt Rückfragen bei `Entf` / `⌫` sowie bei `r` („Dieses behalten, Rest löschen“). Auf Wunsch im Popup abschaltbar.
 - **Status-Badge unten rechts anzeigen:** Blendet das kleine `Keyboard Pro: AN`-Badge auf Wunsch aus.
 - **Debug-Modus (DevTools-Konsole):** Protokolliert Aktionen und automatisch gefundene `aria-label`s, sobald eine Aktion fehlschlägt.
 
@@ -84,17 +98,19 @@ archiveBtn: {
 
 ```text
 .
-├── manifest.json     # Manifest V3 Konfiguration (nur photos.google.com)
-├── domActions.js     # Zweisprachige SELECTORS & MutationObserver DOM-Action-Runner
-├── content.js        # Capture-Phase keydown-Listener, Badge, Toast & HUD
-├── overlay.css       # Gekapselte Dark-Mode-Styles (#gpkp-*)
-├── popup.html        # Einstellungs-Popup
-├── popup.css         # Styles für das Popup
-├── popup.js          # Speicher-/Tab-Logik des Popups
+├── manifest.json       # Manifest V3 Konfiguration (photos.google.com + googleusercontent.com)
+├── background.js       # Zustandsloser Service Worker für lokales Bild-Hashing
+├── domActions.js       # Zweisprachige SELECTORS, Stapel-/Zoom- & Raster-DOM-Runner
+├── duplicateScanner.js # Zeitstempel-Parser (DE/EN) & 2-Kategorien-Clustering
+├── content.js          # Capture-Phase keydown-Listener, Badge, Toast, HUD & Duplikat-Dialog
+├── overlay.css         # Gekapselte Dark-Mode-Styles (#gpkp-*)
+├── popup.html          # Einstellungs-Popup
+├── popup.css           # Styles für das Popup
+├── popup.js            # Speicher-/Tab-Logik des Popups
 ├── icons/
-│   ├── icon.svg      # Vektor-Quellicon
-│   ├── icon-16.png   # 16×16 px Toolbar-Icon
-│   ├── icon-48.png   # 48×48 px Erweiterungs-Icon
-│   └── icon-128.png  # 128×128 px Store-/Detail-Icon
+│   ├── icon.svg        # Vektor-Quellicon
+│   ├── icon-16.png     # 16×16 px Toolbar-Icon
+│   ├── icon-48.png     # 48×48 px Erweiterungs-Icon
+│   └── icon-128.png    # 128×128 px Store-/Detail-Icon
 └── README.md
 ```

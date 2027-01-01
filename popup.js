@@ -46,6 +46,7 @@
     els.tabStatus.textContent = connected ? 'Fotos-Tab verbunden' : 'Kein Fotos-Tab';
     els.btnScanLabels.disabled = !connected;
     els.btnToggleHud.disabled = !connected;
+    els.btnOpenDuplicates.disabled = !connected;
   }
 
   async function savePatch(patch, feedbackText) {
@@ -122,6 +123,13 @@
       await savePatch({ debugMode }, debugMode ? 'Debug-Modus AN (F12 → Konsole)' : 'Debug-Modus AUS');
     });
 
+    els.btnOpenDuplicates.addEventListener('click', async () => {
+      const res = await sendToTab({ type: 'GPKP_OPEN_DUPLICATES' });
+      if (res?.ok) {
+        window.close();
+      }
+    });
+
     els.btnScanLabels.addEventListener('click', async () => {
       const res = await sendToTab({ type: 'GPKP_DEBUG_SCAN' });
       if (res?.ok) {
@@ -144,6 +152,7 @@
     els.autoDelete = document.getElementById('opt-auto-delete');
     els.showBadge = document.getElementById('opt-show-badge');
     els.debugMode = document.getElementById('opt-debug-mode');
+    els.btnOpenDuplicates = document.getElementById('btn-open-duplicates');
     els.btnScanLabels = document.getElementById('btn-scan-labels');
     els.btnToggleHud = document.getElementById('btn-toggle-hud');
     els.feedback = document.getElementById('feedback');

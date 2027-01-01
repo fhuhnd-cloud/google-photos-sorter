@@ -12,7 +12,7 @@
       <img src="icons/icon-48.png" width="32" height="32" alt="Google Photos Keyboard Pro Logo" class="logo">
       <div class="brand-text">
         <h1 class="title">Keyboard Pro</h1>
-        <p class="subtitle">Google Fotos · v1.2.0</p>
+        <p class="subtitle">Google Fotos · v1.3.0</p>
       </div>
     </div>
     <span id="tab-status" class="tab-status" data-connected="false">Kein Fotos-Tab</span>
@@ -29,11 +29,21 @@
       </label>
     </section>
 
+    <section class="card" aria-label="Duplikate und Ähnliche Fotos">
+      <div class="row-copy" style="margin-bottom: 8px;">
+        <span class="row-title">Duplikat- &amp; Ähnlichkeits-Filter</span>
+        <span class="row-desc">Trennt <strong>Exakt identisch</strong> (älteres behalten) &amp; <strong>Sehr ähnlich</strong></span>
+      </div>
+      <button id="btn-open-duplicates" type="button" class="btn btn-primary" disabled>
+        🔍 Duplikate &amp; Ähnliche filtern (g)
+      </button>
+    </section>
+
     <section class="card" aria-label="Verhalten und Optionen">
       <label class="switch-row" for="opt-auto-delete">
         <span class="row-copy">
           <span class="row-title">Lösch-Bestätigung automatisch klicken</span>
-          <span class="row-desc">Überspringt Rückfragen bei <kbd>Entf</kbd> / <kbd>⌫</kbd> &amp; <kbd>⇧+D</kbd></span>
+          <span class="row-desc">Überspringt Rückfragen bei <kbd>Entf</kbd> / <kbd>⌫</kbd> &amp; <kbd>r</kbd></span>
         </span>
         <input id="opt-auto-delete" class="switch" type="checkbox" role="switch" checked>
       </label>
@@ -43,10 +53,10 @@
       <div class="row-copy">
         <span class="row-title">Schnellübersicht Stapel &amp; Aktionen</span>
         <span class="row-desc">
-          <kbd>←</kbd>/<kbd>→</kbd> Foto · <kbd>↑</kbd>/<kbd>↓</kbd> Stapel · <kbd>d</kbd> Top-Foto · <kbd>⇧+D</kbd> Rest löschen
+          <kbd>←</kbd>/<kbd>→</kbd> Foto · <kbd>↑</kbd>/<kbd>↓</kbd> Stapel · <kbd>t</kbd> Top-Foto · <kbd>r</kbd> Rest löschen
         </span>
         <span class="row-desc">
-          <kbd>a</kbd> Album · <kbd>s</kbd> Archiv · <kbd>f</kbd> Favorit · <kbd>Leertaste</kbd> Zoom
+          <kbd>a</kbd> Album · <kbd>s</kbd> Archiv · <kbd>f</kbd> Favorit · <kbd>Leertaste</kbd> Zoom · <kbd>g</kbd> Duplikate
         </span>
       </div>
 
@@ -80,7 +90,7 @@
   </main>
 
   <footer class="footer">
-    <button id="btn-toggle-hud" type="button" class="btn btn-primary" disabled>
+    <button id="btn-toggle-hud" type="button" class="btn btn-secondary" disabled>
       Shortcut-Übersicht (?) anzeigen
     </button>
     <p class="footer-hint">Lokal im Browser · keine API · kein Tracking</p>

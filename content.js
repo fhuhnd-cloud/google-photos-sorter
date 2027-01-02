@@ -67,6 +67,14 @@
     confirmBatch: false,
     confirmGroupId: null,
     confirmSelectedDelete: false,
+    resolvingLowerRes: false,
+    preview: {
+      open: false,
+      groupId: '',
+      groupTitle: '',
+      items: [],
+      index: 0,
+    },
     visibleGroupLimit: 60,
     failedCount: 0,
     topError: '',
@@ -838,6 +846,37 @@
       syncSelectionUIInPlace();
     });
 
+    const selectSimilarLaterBtn = document.createElement('button');
+    selectSimilarLaterBtn.type = 'button';
+    selectSimilarLaterBtn.className = 'gpkp-dup-btn';
+    selectSimilarLaterBtn.textContent = '☑ Spätere Versionen anwählen';
+    selectSimilarLaterBtn.title = 'Behält pro ähnlicher Gruppe den frühesten Zeitstempel und wählt alle späteren Versionen aus';
+    selectSimilarLaterBtn.hidden = true;
+    selectSimilarLaterBtn.addEventListener('click', () => {
+      if (dupState.scanning || dupState.deleting || dupState.resolvingLowerRes || !dupState.results) return;
+      const laterIds = getSimilarLaterIdsFromState();
+      if (laterIds.length === 0) return;
+      const allSelected = laterIds.every((id) => dupState.selectedPhotoIds.has(id));
+      if (allSelected) {
+        for (const id of laterIds) dupState.selectedPhotoIds.delete(id);
+      } else {
+        for (const id of laterIds) dupState.selectedPhotoIds.add(id);
+      }
+      if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+      syncSelectionUIInPlace();
+    });
+
+    const selectLowerResBtn = document.createElement('button');
+    selectLowerResBtn.type = 'button';
+    selectLowerResBtn.className = 'gpkp-dup-btn';
+    selectLowerResBtn.textContent = '☑ Geringere Auflösung anwählen';
+    selectLowerResBtn.title =
+      'Wählt bei ähnlichen Fotos mit unterschiedlicher Auflösung die geringere Auflösung aus (Videos & Video-Standbilder ausgenommen)';
+    selectLowerResBtn.hidden = true;
+    selectLowerResBtn.addEventListener('click', () => {
+      handleSelectLowerResClick();
+    });
+
     const batchBtn = document.createElement('button');
     batchBtn.type = 'button';
     batchBtn.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
@@ -849,7 +888,7 @@
       renderDuplicateResults();
     });
 
-    tabsActions.append(selectExactDupsBtn, selectVideoStillsBtn, batchBtn);
+    tabsActions.append(selectExactDupsBtn, selectVideoStillsBtn, selectSimilarLaterBtn, selectLowerResBtn, batchBtn);
     tabsBar.append(tabList, tabsActions);
 
     // Sticky Selection-Action-Bar für direkte Mehrfachauswahl im Modal
@@ -968,9 +1007,121 @@
     const body = document.createElement('div');
     body.className = 'gpkp-dup-body';
 
-    dlg.append(header, notice, controls, progressWrap, tabsBar, selectionBar, selectedConfirmBar, confirmBar, body);
+    // Vergrößerte In-Modal Bildvorschau (Lightbox ohne externes Öffnen)
+    const lightboxEl = document.createElement('div');
+    lightboxEl.className = 'gpkp-dup-lightbox';
+    lightboxEl.setAttribute('role', 'region');
+    lightboxEl.setAttribute('aria-label', 'Vergrößerte Bildvorschau');
+    lightboxEl.hidden = true;
+    lightboxEl.addEventListener('click', (e) => {
+      if (e.target === lightboxEl) {
+        closeDupPreview();
+      }
+    });
+
+    const lightboxPanel = document.createElement('div');
+    lightboxPanel.className = 'gpkp-dup-lightbox-panel';
+
+    const lightboxHead = document.createElement('div');
+    lightboxHead.className = 'gpkp-dup-lightbox-head';
+
+    const lightboxTitle = document.createElement('strong');
+    lightboxTitle.className = 'gpkp-dup-lightbox-title';
+
+    const lightboxHeadActions = document.createElement('div');
+    lightboxHeadActions.className = 'gpkp-dup-lightbox-actions';
+
+    const lightboxSelectBtn = document.createElement('button');
+    lightboxSelectBtn.type = 'button';
+    lightboxSelectBtn.className = 'gpkp-dup-btn';
+    lightboxSelectBtn.addEventListener('click', () => {
+      toggleCurrentPreviewSelection();
+    });
+
+    const lightboxOpenLink = document.createElement('a');
+    lightboxOpenLink.className = 'gpkp-dup-btn';
+    lightboxOpenLink.target = '_blank';
+    lightboxOpenLink.rel = 'noopener noreferrer';
+    lightboxOpenLink.textContent = '↗ Extern öffnen';
+
+    const lightboxCloseBtn = document.createElement('button');
+    lightboxCloseBtn.type = 'button';
+    lightboxCloseBtn.className = 'gpkp-hud-close';
+    lightboxCloseBtn.setAttribute('aria-label', 'Vorschau schließen');
+    lightboxCloseBtn.textContent = '×';
+    lightboxCloseBtn.addEventListener('click', () => {
+      closeDupPreview();
+    });
+
+    lightboxHeadActions.append(lightboxSelectBtn, lightboxOpenLink, lightboxCloseBtn);
+    lightboxHead.append(lightboxTitle, lightboxHeadActions);
+
+    const lightboxStage = document.createElement('div');
+    lightboxStage.className = 'gpkp-dup-lightbox-stage';
+
+    const lightboxPrevBtn = document.createElement('button');
+    lightboxPrevBtn.type = 'button';
+    lightboxPrevBtn.className = 'gpkp-dup-lightbox-nav';
+    lightboxPrevBtn.setAttribute('aria-label', 'Vorheriges Bild in der Gruppe');
+    lightboxPrevBtn.textContent = '◀';
+    lightboxPrevBtn.addEventListener('click', () => {
+      stepDupPreview(-1);
+    });
+
+    const lightboxImgWrap = document.createElement('div');
+    lightboxImgWrap.className = 'gpkp-dup-lightbox-img-wrap';
+
+    const lightboxImg = document.createElement('img');
+    lightboxImg.className = 'gpkp-dup-lightbox-img';
+    lightboxImg.alt = 'Vergrößerte Vorschau';
+
+    lightboxImgWrap.appendChild(lightboxImg);
+
+    const lightboxNextBtn = document.createElement('button');
+    lightboxNextBtn.type = 'button';
+    lightboxNextBtn.className = 'gpkp-dup-lightbox-nav';
+    lightboxNextBtn.setAttribute('aria-label', 'Nächstes Bild in der Gruppe');
+    lightboxNextBtn.textContent = '▶';
+    lightboxNextBtn.addEventListener('click', () => {
+      stepDupPreview(1);
+    });
+
+    lightboxStage.append(lightboxPrevBtn, lightboxImgWrap, lightboxNextBtn);
+
+    const lightboxFoot = document.createElement('div');
+    lightboxFoot.className = 'gpkp-dup-lightbox-foot';
+
+    const lightboxMetaGroup = document.createElement('div');
+    lightboxMetaGroup.className = 'gpkp-dup-lightbox-meta';
+
+    const lightboxBadge = document.createElement('span');
+    lightboxBadge.className = 'gpkp-dup-badge';
+    lightboxBadge.hidden = true;
+
+    const lightboxDate = document.createElement('span');
+    lightboxDate.className = 'gpkp-dup-meta';
+
+    const lightboxFileMeta = document.createElement('div');
+    lightboxFileMeta.className = 'gpkp-dup-file-meta';
+
+    lightboxMetaGroup.append(lightboxBadge, lightboxDate, lightboxFileMeta);
+
+    const lightboxHint = document.createElement('span');
+    lightboxHint.className = 'gpkp-dup-lightbox-hint';
+    lightboxHint.textContent = '← / → wechseln · Leertaste auswählen · Esc schließen';
+
+    lightboxFoot.append(lightboxMetaGroup, lightboxHint);
+    lightboxPanel.append(lightboxHead, lightboxStage, lightboxFoot);
+    lightboxEl.appendChild(lightboxPanel);
+
+    dlg.append(header, notice, controls, progressWrap, tabsBar, selectionBar, selectedConfirmBar, confirmBar, body, lightboxEl);
 
     dlg.addEventListener('cancel', (event) => {
+      if (dupState.preview.open) {
+        event.preventDefault();
+        closeDupPreview();
+        return;
+      }
       dupState.abortController?.abort();
       if (!supportsTopLayerExit()) {
         event.preventDefault();
@@ -979,6 +1130,7 @@
     });
     dlg.addEventListener('close', () => {
       dlg.returnValue = '';
+      closeDupPreview();
       cancelMetadataEnrichment();
       dupState.confirmBatch = false;
       dupState.confirmGroupId = null;
@@ -996,8 +1148,12 @@
       });
       dlg.addEventListener('pointerup', (e) => {
         if (pressedOutside && isOutside(e)) {
-          dupState.abortController?.abort();
-          closeTopLayerElement(dlg, 'dialog');
+          if (dupState.preview.open) {
+            closeDupPreview();
+          } else {
+            dupState.abortController?.abort();
+            closeTopLayerElement(dlg, 'dialog');
+          }
         }
         pressedOutside = false;
       });
@@ -1017,6 +1173,8 @@
       tabSimilar,
       selectExactDupsBtn,
       selectVideoStillsBtn,
+      selectSimilarLaterBtn,
+      selectLowerResBtn,
       batchBtn,
       selectionBar,
       selectionCountText,
@@ -1029,6 +1187,16 @@
       confirmBar,
       confirmText,
       body,
+      lightboxEl,
+      lightboxTitle,
+      lightboxSelectBtn,
+      lightboxOpenLink,
+      lightboxPrevBtn,
+      lightboxNextBtn,
+      lightboxImg,
+      lightboxBadge,
+      lightboxDate,
+      lightboxFileMeta,
     };
 
     renderDuplicateResults();
@@ -1511,11 +1679,271 @@
     return Array.from(ids);
   }
 
+  function compareEarlierTimestamp(a, b) {
+    const aHas = Number.isFinite(a?.timestampMs) && a.timestampMs > 0;
+    const bHas = Number.isFinite(b?.timestampMs) && b.timestampMs > 0;
+    if (aHas && bHas && a.timestampMs !== b.timestampMs) return a.timestampMs - b.timestampMs;
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    const aOrd = Number.isFinite(a?.gridOrder) ? a.gridOrder : Number.MAX_SAFE_INTEGER;
+    const bOrd = Number.isFinite(b?.gridOrder) ? b.gridOrder : Number.MAX_SAFE_INTEGER;
+    if (aOrd !== bOrd) return aOrd - bOrd;
+    return String(a?.photoId || '').localeCompare(String(b?.photoId || ''));
+  }
+
+  function getSimilarLaterIdsFromState() {
+    const ids = new Set();
+    for (const group of dupState.results?.similarGroups || []) {
+      const items = (group.items || []).filter((it) => it?.photoId);
+      if (items.length < 2) continue;
+      const ordered = [...items].sort(compareEarlierTimestamp);
+      for (let i = 1; i < ordered.length; i++) {
+        ids.add(ordered[i].photoId);
+      }
+    }
+    return Array.from(ids);
+  }
+
+  function getSimilarLowerResInfoFromState() {
+    const lowerResIds = new Set();
+    const missingMap = new Map();
+    for (const group of dupState.results?.similarGroups || []) {
+      const candidates = (group.items || []).filter(
+        (item) =>
+          item?.photoId &&
+          !item.isVideo &&
+          !item.isVideoStill &&
+          !isVideoFileType(item.fileMeta?.fileType)
+      );
+      if (candidates.length < 2) continue;
+
+      const resolved = [];
+      for (const item of candidates) {
+        const w = item.fileMeta?.origWidth;
+        const h = item.fileMeta?.origHeight;
+        if (w > 0 && h > 0) {
+          resolved.push({ item, pixels: w * h });
+        } else if (!dupState.failedMetaIds.has(item.photoId) && !missingMap.has(item.photoId)) {
+          missingMap.set(item.photoId, item);
+        }
+      }
+
+      if (resolved.length >= 2) {
+        let maxPixels = 0;
+        for (const r of resolved) {
+          if (r.pixels > maxPixels) maxPixels = r.pixels;
+        }
+        for (const r of resolved) {
+          if (r.pixels < maxPixels) {
+            lowerResIds.add(r.item.photoId);
+          }
+        }
+      }
+    }
+    return {
+      lowerResIds: Array.from(lowerResIds),
+      missingItems: Array.from(missingMap.values()),
+    };
+  }
+
+  async function handleSelectLowerResClick() {
+    if (dupState.scanning || dupState.deleting || dupState.resolvingLowerRes || !dupState.results) return;
+    let info = getSimilarLowerResInfoFromState();
+
+    if (info.missingItems.length > 0) {
+      dupState.resolvingLowerRes = true;
+      cancelMetadataEnrichment();
+      if (dupElements?.statusText) {
+        dupElements.statusText.textContent = `Prüfe Auflösungen für ${info.missingItems.length} ähnliche Fotos…`;
+        dupElements.statusText.dataset.tone = 'info';
+      }
+      syncSelectionUIInPlace();
+      try {
+        await enrichVisibleCardMetadata(info.missingItems);
+      } finally {
+        dupState.resolvingLowerRes = false;
+      }
+      info = getSimilarLowerResInfoFromState();
+      if (dupElements?.statusText) {
+        dupElements.statusText.textContent = dupState.lastStatusText;
+        dupElements.statusText.dataset.tone = dupState.lastStatusTone || 'info';
+      }
+    }
+
+    if (info.lowerResIds.length === 0) {
+      showToast('ℹ️ Keine ähnlichen Fotos mit unterschiedlicher Auflösung gefunden', 'info');
+      syncSelectionUIInPlace();
+      return;
+    }
+
+    const allSelected = info.lowerResIds.every((id) => dupState.selectedPhotoIds.has(id));
+    if (allSelected) {
+      for (const id of info.lowerResIds) dupState.selectedPhotoIds.delete(id);
+    } else {
+      for (const id of info.lowerResIds) dupState.selectedPhotoIds.add(id);
+    }
+    if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+    syncSelectionUIInPlace();
+  }
+
+  function buildPreviewImageUrl(thumbUrl) {
+    const raw = String(thumbUrl || '');
+    if (!raw) return '';
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
+      const isFife =
+        host.endsWith('googleusercontent.com') ||
+        host.endsWith('usercontent.google.com') ||
+        host.endsWith('ggpht.com');
+      if (isFife) {
+        const eqIdx = parsed.pathname.lastIndexOf('=');
+        if (eqIdx > 0) {
+          parsed.pathname = `${parsed.pathname.slice(0, eqIdx)}=w1600-h1200`;
+          return parsed.toString();
+        }
+      }
+    } catch (_) {
+      // Unveränderte URL verwenden
+    }
+    return raw;
+  }
+
+  function openDupPreview(group, itemIndex, groupDisplayTitle) {
+    const items = (group?.items || []).filter(Boolean);
+    if (items.length === 0) return;
+    const idx = Math.max(0, Math.min(items.length - 1, Number(itemIndex) || 0));
+    dupState.preview = {
+      open: true,
+      groupId: group.id || '',
+      groupTitle: groupDisplayTitle || '',
+      items: [...items],
+      index: idx,
+    };
+    renderDupPreview();
+  }
+
+  function closeDupPreview() {
+    dupState.preview.open = false;
+    if (dupElements?.lightboxEl) {
+      dupElements.lightboxEl.hidden = true;
+    }
+  }
+
+  function stepDupPreview(delta) {
+    if (!dupState.preview.open) return;
+    const len = dupState.preview.items.length;
+    if (len <= 1) return;
+    dupState.preview.index = (dupState.preview.index + delta + len) % len;
+    renderDupPreview();
+  }
+
+  function toggleCurrentPreviewSelection() {
+    if (!dupState.preview.open || dupState.scanning || dupState.deleting) return;
+    const item = dupState.preview.items[dupState.preview.index];
+    if (!item?.photoId) return;
+    if (dupState.selectedPhotoIds.has(item.photoId)) {
+      dupState.selectedPhotoIds.delete(item.photoId);
+      if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+    } else {
+      dupState.selectedPhotoIds.add(item.photoId);
+    }
+    syncSelectionUIInPlace();
+  }
+
+  function renderDupPreview() {
+    if (!dupElements?.lightboxEl || !dupState.preview.open) return;
+    const { items, index, groupTitle } = dupState.preview;
+    const item = items[index];
+    if (!item) {
+      closeDupPreview();
+      return;
+    }
+
+    const {
+      lightboxEl,
+      lightboxTitle,
+      lightboxSelectBtn,
+      lightboxOpenLink,
+      lightboxPrevBtn,
+      lightboxNextBtn,
+      lightboxImg,
+      lightboxBadge,
+      lightboxDate,
+      lightboxFileMeta,
+    } = dupElements;
+
+    const posText = `Bild ${index + 1} / ${items.length}`;
+    lightboxTitle.textContent = groupTitle ? `${posText} · ${groupTitle}` : posText;
+
+    const highResUrl = buildPreviewImageUrl(item.thumbUrl);
+    lightboxImg.dataset.fallbackSrc = item.thumbUrl || '';
+    lightboxImg.onerror = () => {
+      const fb = lightboxImg.dataset.fallbackSrc || '';
+      if (fb && lightboxImg.src !== fb) {
+        lightboxImg.src = fb;
+      }
+    };
+    lightboxImg.src = highResUrl || item.thumbUrl || '';
+    lightboxImg.alt = item.displayDate || (item.isVideo ? 'Video-Vorschau' : 'Bildvorschau');
+
+    const single = items.length <= 1;
+    lightboxPrevBtn.hidden = single;
+    lightboxNextBtn.hidden = single;
+    lightboxPrevBtn.disabled = single;
+    lightboxNextBtn.disabled = single;
+
+    if (item.href) {
+      lightboxOpenLink.href = item.href;
+      lightboxOpenLink.hidden = false;
+    } else {
+      lightboxOpenLink.hidden = true;
+    }
+
+    if (item.isVideo) {
+      lightboxBadge.className = 'gpkp-dup-badge gpkp-dup-badge-video-still';
+      lightboxBadge.textContent = item.videoDuration ? `🎬 Video · ${item.videoDuration}` : '🎬 Video';
+      lightboxBadge.hidden = false;
+    } else if (item.isVideoStill) {
+      lightboxBadge.className = 'gpkp-dup-badge gpkp-dup-badge-video-still';
+      lightboxBadge.textContent = '🖼 Standbild aus Video';
+      lightboxBadge.hidden = false;
+    } else if (item.role === 'keep') {
+      lightboxBadge.className = 'gpkp-dup-badge gpkp-dup-badge-keep';
+      lightboxBadge.textContent = `✓ Behalten (${item.reason || 'Früherer Zeitstempel'})`;
+      lightboxBadge.hidden = false;
+    } else if (item.role === 'delete') {
+      lightboxBadge.className = 'gpkp-dup-badge gpkp-dup-badge-delete';
+      lightboxBadge.textContent = `🗑 ${item.reason || 'Duplikat'}`;
+      lightboxBadge.hidden = false;
+    } else {
+      lightboxBadge.hidden = true;
+    }
+
+    lightboxDate.textContent = item.displayDate || 'Zeitstempel unbekannt';
+
+    if (hasDisplayableFileMeta(item.fileMeta)) {
+      populateFileMetaElement(lightboxFileMeta, item.fileMeta, 'ready', item);
+    } else if (dupState.failedMetaIds.has(item.photoId)) {
+      populateFileMetaElement(lightboxFileMeta, null, 'unavailable', item);
+    } else {
+      populateFileMetaElement(lightboxFileMeta, null, 'loading', item);
+    }
+
+    const isSelected = dupState.selectedPhotoIds.has(item.photoId);
+    lightboxSelectBtn.textContent = isSelected ? '✓ Ausgewählt' : '☑ Zum Löschen auswählen';
+    lightboxSelectBtn.className = isSelected ? 'gpkp-dup-btn gpkp-dup-btn-primary' : 'gpkp-dup-btn';
+    lightboxSelectBtn.disabled = Boolean(dupState.scanning || dupState.deleting);
+
+    lightboxEl.hidden = false;
+  }
+
   function syncSelectionUIInPlace() {
     if (!dupElements) return;
     const {
       selectExactDupsBtn,
       selectVideoStillsBtn,
+      selectSimilarLaterBtn,
+      selectLowerResBtn,
       selectionBar,
       selectionCountText,
       selDeleteBtn,
@@ -1526,10 +1954,11 @@
       selectedConfirmYes,
       confirmBar,
       body,
+      lightboxSelectBtn,
     } = dupElements;
 
     const selectedCount = dupState.selectedPhotoIds.size;
-    const busy = Boolean(dupState.scanning || dupState.deleting);
+    const busy = Boolean(dupState.scanning || dupState.deleting || dupState.resolvingLowerRes);
 
     if (selectionBar) {
       selectionBar.hidden = selectedCount === 0 || Boolean(dupState.scanning);
@@ -1596,6 +2025,52 @@
           ? `☐ Video-Standbilder abwählen (${videoStillIds.length})`
           : `☑ Video-Standbilder anwählen (${videoStillIds.length})`;
       }
+    }
+
+    if (selectSimilarLaterBtn) {
+      const similarLaterIds = getSimilarLaterIdsFromState();
+      const showSelectSimilarLater =
+        dupState.activeTab === 'similar' && similarLaterIds.length > 0 && !dupState.scanning;
+      selectSimilarLaterBtn.hidden = !showSelectSimilarLater;
+      selectSimilarLaterBtn.disabled = busy;
+      if (showSelectSimilarLater) {
+        const allSelected = similarLaterIds.every((id) => dupState.selectedPhotoIds.has(id));
+        selectSimilarLaterBtn.textContent = allSelected
+          ? `☐ Spätere Versionen abwählen (${similarLaterIds.length})`
+          : `☑ Spätere Versionen anwählen (${similarLaterIds.length})`;
+      }
+    }
+
+    if (selectLowerResBtn) {
+      const { lowerResIds, missingItems } = getSimilarLowerResInfoFromState();
+      const showSelectLowerRes =
+        dupState.activeTab === 'similar' &&
+        !dupState.scanning &&
+        (lowerResIds.length > 0 || missingItems.length > 0);
+      selectLowerResBtn.hidden = !showSelectLowerRes;
+      selectLowerResBtn.disabled = busy;
+      if (showSelectLowerRes) {
+        if (dupState.resolvingLowerRes) {
+          selectLowerResBtn.textContent = '⏳ Prüfe Auflösungen…';
+        } else if (lowerResIds.length > 0) {
+          const allSelected = lowerResIds.every((id) => dupState.selectedPhotoIds.has(id));
+          selectLowerResBtn.textContent = allSelected
+            ? `☐ Geringere Auflösung abwählen (${lowerResIds.length})`
+            : `☑ Geringere Auflösung anwählen (${lowerResIds.length})`;
+        } else {
+          selectLowerResBtn.textContent = '☑ Geringere Auflösung prüfen & anwählen';
+        }
+      }
+    }
+
+    if (dupState.preview.open && lightboxSelectBtn) {
+      const currentPreviewItem = dupState.preview.items[dupState.preview.index];
+      const isPreviewSelected = Boolean(
+        currentPreviewItem?.photoId && dupState.selectedPhotoIds.has(currentPreviewItem.photoId)
+      );
+      lightboxSelectBtn.textContent = isPreviewSelected ? '✓ Ausgewählt' : '☑ Zum Löschen auswählen';
+      lightboxSelectBtn.className = isPreviewSelected ? 'gpkp-dup-btn gpkp-dup-btn-primary' : 'gpkp-dup-btn';
+      lightboxSelectBtn.disabled = busy;
     }
 
     if (!body) return;
@@ -1932,10 +2407,26 @@
         if (hasDisplayableFileMeta(merged)) {
           applyFileMetaToState(item.photoId, merged);
           updateFileMetaNodesInPlace(item.photoId, merged, 'ready', item);
+          if (
+            dupState.preview.open &&
+            dupElements?.lightboxFileMeta &&
+            dupState.preview.items[dupState.preview.index]?.photoId === item.photoId
+          ) {
+            populateFileMetaElement(dupElements.lightboxFileMeta, merged, 'ready', item);
+          }
+          syncSelectionUIInPlace();
           scheduleMetaCacheSave();
         } else {
           dupState.failedMetaIds.add(item.photoId);
           updateFileMetaNodesInPlace(item.photoId, null, 'unavailable', item);
+          if (
+            dupState.preview.open &&
+            dupElements?.lightboxFileMeta &&
+            dupState.preview.items[dupState.preview.index]?.photoId === item.photoId
+          ) {
+            populateFileMetaElement(dupElements.lightboxFileMeta, null, 'unavailable', item);
+          }
+          syncSelectionUIInPlace();
         }
       }
     };
@@ -2400,7 +2891,7 @@
       const grid = document.createElement('div');
       grid.className = 'gpkp-dup-grid';
 
-      for (const item of group.items) {
+      group.items.forEach((item, itemIdx) => {
         const isSelected = dupState.selectedPhotoIds.has(item.photoId);
         const card = document.createElement('article');
         card.className = 'gpkp-dup-card';
@@ -2454,7 +2945,24 @@
           }
           syncSelectionUIInPlace();
         });
+        img.addEventListener('dblclick', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openDupPreview(group, itemIdx, headTitle.textContent);
+        });
         thumbWrap.appendChild(img);
+
+        const zoomBtn = document.createElement('button');
+        zoomBtn.type = 'button';
+        zoomBtn.className = 'gpkp-dup-zoom-btn';
+        zoomBtn.setAttribute('aria-label', 'Vergrößerte Vorschau öffnen');
+        zoomBtn.title = 'Vergrößerte Vorschau';
+        zoomBtn.textContent = '🔍';
+        zoomBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openDupPreview(group, itemIdx, headTitle.textContent);
+        });
+        thumbWrap.appendChild(zoomBtn);
 
         if (item.isVideo) {
           const videoPill = document.createElement('span');
@@ -2524,6 +3032,15 @@
           acts.appendChild(keepOnlyBtn);
         }
 
+        const previewBtn = document.createElement('button');
+        previewBtn.type = 'button';
+        previewBtn.className = 'gpkp-dup-btn';
+        previewBtn.textContent = '🔍 Vorschau';
+        previewBtn.addEventListener('click', () => {
+          openDupPreview(group, itemIdx, headTitle.textContent);
+        });
+        acts.appendChild(previewBtn);
+
         const openLink = document.createElement('a');
         openLink.className = 'gpkp-dup-btn';
         openLink.href = item.href;
@@ -2543,7 +3060,7 @@
 
         card.appendChild(acts);
         grid.appendChild(card);
-      }
+      });
 
       groupEl.appendChild(grid);
       body.appendChild(groupEl);
@@ -2810,6 +3327,28 @@
 
     // Wenn unser eigenes Shortcut-HUD oder der Duplikat-Filter offen ist: Foto-Shortcuts pausieren
     if (dupDialogEl?.open) {
+      if (dupState.preview.open && !hasCtrlOrMeta && !hasAlt) {
+        if (event.key === 'Escape') {
+          consume(event);
+          closeDupPreview();
+          return;
+        }
+        if (event.key === 'ArrowLeft') {
+          consume(event);
+          stepDupPreview(-1);
+          return;
+        }
+        if (event.key === 'ArrowRight') {
+          consume(event);
+          stepDupPreview(1);
+          return;
+        }
+        if (code === 'Space' || event.key === ' ') {
+          consume(event);
+          toggleCurrentPreviewSelection();
+          return;
+        }
+      }
       return;
     }
 

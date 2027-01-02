@@ -24,6 +24,44 @@ function isAllowedGoogleImageUrl(rawUrl) {
   }
 }
 
+function isAllowedGoogleVideoUrl(rawUrl) {
+  if (isAllowedGoogleImageUrl(rawUrl)) return true;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+  } catch (_) {
+    return false;
+  }
+}
+
+function isGoogleVideoStreamHost(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+  } catch (_) {
+    return false;
+  }
+}
+
+function bytesToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  const chunkSize = 8192;
+  let binary = '';
+  for (let i = 0; i < arr.length; i += chunkSize) {
+    const slice = arr.subarray(i, Math.min(arr.length, i + chunkSize));
+    binary += String.fromCharCode.apply(null, slice);
+  }
+  return btoa(binary);
+}
+
+const VIDEO_TYPES_SET = new Set(['MP4', 'MOV', 'MKV', 'M4V', 'AVI', '3GP', 'WEBM']);
+const MAX_PREVIEW_VIDEO_BYTES = 35 * 1024 * 1024;
+const VIDEO_CHUNK_BYTES = 524288;
+
 function getSafeHost(rawUrl) {
   try {
     return new URL(rawUrl).hostname || 'unbekannt';
@@ -387,9 +425,61 @@ function parseJpegExifSwap(bytes, tiffStart, limitEnd) {
   return false;
 }
 
+function detectVideoMimeFromBytes(bytes, contentType) {
+  const mime = String(contentType || '').split(';')[0].trim().toLowerCase();
+  if (
+    mime.startsWith('image/') ||
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml'
+  ) {
+    return '';
+  }
+
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  const len = b.length;
+
+  // ISO BMFF (MP4 / MOV / 3GP — still images HEIC/AVIF explicitly rejected!)
+  if (len >= 12 && readAscii(b, 4, 4) === 'ftyp') {
+    const ftypSize = readU32BE(b, 0);
+    const brands = [readAscii(b, 8, 4)];
+    const brandEnd = Math.min(len, ftypSize > 16 ? ftypSize : len);
+    for (let p = 16; p + 4 <= brandEnd; p += 4) {
+      brands.push(readAscii(b, p, 4));
+    }
+    const stillBrands = new Set(['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'avif', 'avis']);
+    if (brands.some((br) => stillBrands.has(br))) {
+      return '';
+    }
+    if (brands.includes('qt  ')) {
+      return 'video/quicktime';
+    }
+    const videoMp4Brands = new Set(['mp41', 'mp42', 'isom', 'iso2', 'avc1', 'M4V ', '3gp4', '3gp5', '3gp6', 'mp71']);
+    if (brands.some((br) => videoMp4Brands.has(br))) {
+      return 'video/mp4';
+    }
+  }
+
+  // EBML / WebM / MKV
+  if (len >= 4 && b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) {
+    return mime.startsWith('video/') ? mime : 'video/webm';
+  }
+
+  // AVI
+  if (len >= 12 && readAscii(b, 0, 4) === 'RIFF' && readAscii(b, 8, 4) === 'AVI ') {
+    return 'video/x-msvideo';
+  }
+
+  if (mime.startsWith('video/')) {
+    return mime;
+  }
+
+  return '';
+}
+
 /**
  * Reiner JS-Header-Parser für PNG, GIF, BMP, WebP, JPEG (inkl. EXIF Orientation),
- * ISO BMFF (HEIC / AVIF / MOV / MP4 inkl. ispe / irot) und TIFF / DNG.
+ * ISO BMFF (HEIC / AVIF / MOV / MP4 inkl. ispe / irot / tkhd) und TIFF / DNG.
  */
 function parseImageHeaderInfo(input) {
   const empty = { fileType: '', width: null, height: null };
@@ -546,6 +636,47 @@ function parseImageHeaderInfo(input) {
         height: swapRot ? bestW : bestH,
       };
     }
+
+    // MP4/MOV Video-Track-Header ('tkhd') inkl. 90°/270°-Rotationsmatrix auswerten
+    if (bestW === 0 && (fileType === 'MP4' || fileType === 'MOV')) {
+      for (let i = 4; i + 88 <= len; i++) {
+        if (b[i] === 0x74 && b[i + 1] === 0x6B && b[i + 2] === 0x68 && b[i + 3] === 0x64) {
+          const boxSize = readU32BE(b, i - 4);
+          const ver = b[i + 4];
+          let w = 0;
+          let h = 0;
+          let a = 0;
+          let bVal = 0;
+          let cVal = 0;
+          let d = 0;
+          if (ver === 0 && boxSize >= 92 && i + 88 <= len) {
+            w = readU32BE(b, i + 80) >>> 16;
+            h = readU32BE(b, i + 84) >>> 16;
+            a = readU32BE(b, i + 44);
+            bVal = readU32BE(b, i + 48);
+            cVal = readU32BE(b, i + 56);
+            d = readU32BE(b, i + 60);
+          } else if (ver === 1 && boxSize >= 104 && i + 100 <= len) {
+            w = readU32BE(b, i + 92) >>> 16;
+            h = readU32BE(b, i + 96) >>> 16;
+            a = readU32BE(b, i + 56);
+            bVal = readU32BE(b, i + 60);
+            cVal = readU32BE(b, i + 68);
+            d = readU32BE(b, i + 72);
+          }
+          if (w >= 16 && w <= 16384 && h >= 16 && h <= 16384 && w * h > bestArea) {
+            const rot90 = a === 0 && d === 0 && bVal !== 0 && cVal !== 0;
+            bestW = rot90 ? h : w;
+            bestH = rot90 ? w : h;
+            bestArea = w * h;
+          }
+        }
+      }
+      if (bestW > 0 && bestH > 0) {
+        return { fileType, width: bestW, height: bestH };
+      }
+    }
+
     return { fileType, width: null, height: null };
   }
 
@@ -686,7 +817,7 @@ async function fetchUrlProbe(url, { maxBytes = 131072, allowFullDecode = false }
   return { ok: false, error: lastError || 'Metadaten-Abruf fehlgeschlagen' };
 }
 
-async function inspectImageMetadata(rawUrl) {
+async function inspectImageMetadata(rawUrl, { isVideo = false } = {}) {
   if (!isAllowedGoogleImageUrl(rawUrl)) {
     return { ok: false, error: `Nicht unterstützte Bild-Domain (${getSafeHost(rawUrl)})` };
   }
@@ -698,23 +829,52 @@ async function inspectImageMetadata(rawUrl) {
   let fileName = '';
   let source = '';
   let lastError = '';
+  let confirmedVideo = false;
 
-  const downloadUrl = buildVariantImageUrl(rawUrl, 'd');
-  if (downloadUrl) {
-    const dProbe = await fetchUrlProbe(downloadUrl, { maxBytes: 131072, allowFullDecode: false });
-    if (dProbe.ok) {
-      origWidth = dProbe.origWidth;
-      origHeight = dProbe.origHeight;
-      fileType = dProbe.fileType;
-      sizeBytes = dProbe.sizeBytes;
-      fileName = dProbe.fileName;
-      source = 'download';
-    } else {
-      lastError = dProbe.error;
+  if (isVideo) {
+    const dvUrl = buildVariantImageUrl(rawUrl, 'dv');
+    if (dvUrl) {
+      const dvProbe = await fetchUrlProbe(dvUrl, { maxBytes: 131072, allowFullDecode: false });
+      if (dvProbe.ok && VIDEO_TYPES_SET.has(dvProbe.fileType)) {
+        origWidth = dvProbe.origWidth;
+        origHeight = dvProbe.origHeight;
+        fileType = dvProbe.fileType;
+        sizeBytes = dvProbe.sizeBytes;
+        fileName = dvProbe.fileName;
+        source = 'dv';
+        confirmedVideo = true;
+      } else if (!dvProbe.ok) {
+        lastError = dvProbe.error;
+      }
     }
   }
 
-  if (!origWidth || !origHeight || sizeBytes === null || !fileType) {
+  const needPosterFallback = !origWidth || !origHeight || (!confirmedVideo && (sizeBytes === null || !fileType));
+
+  if (needPosterFallback) {
+    const downloadUrl = buildVariantImageUrl(rawUrl, 'd');
+    if (downloadUrl) {
+      const dProbe = await fetchUrlProbe(downloadUrl, { maxBytes: 131072, allowFullDecode: false });
+      if (dProbe.ok) {
+        if (!origWidth || !origHeight) {
+          if (dProbe.origWidth && dProbe.origHeight) {
+            origWidth = dProbe.origWidth;
+            origHeight = dProbe.origHeight;
+          }
+        }
+        if (!confirmedVideo) {
+          if (!fileType && dProbe.fileType) fileType = dProbe.fileType;
+          if (sizeBytes === null && dProbe.sizeBytes !== null) sizeBytes = dProbe.sizeBytes;
+          if (!fileName && dProbe.fileName) fileName = dProbe.fileName;
+          if (!source) source = 'download';
+        }
+      } else if (!lastError) {
+        lastError = dProbe.error;
+      }
+    }
+  }
+
+  if (!origWidth || !origHeight || (!confirmedVideo && (sizeBytes === null || !fileType))) {
     const fullUrl = buildVariantImageUrl(rawUrl, 's0');
     if (fullUrl) {
       const sProbe = await fetchUrlProbe(fullUrl, { maxBytes: 131072, allowFullDecode: false });
@@ -725,10 +885,12 @@ async function inspectImageMetadata(rawUrl) {
             origHeight = sProbe.origHeight;
           }
         }
-        if (sizeBytes === null && sProbe.sizeBytes !== null) sizeBytes = sProbe.sizeBytes;
-        if (!fileType && sProbe.fileType) fileType = sProbe.fileType;
-        if (!fileName && sProbe.fileName) fileName = sProbe.fileName;
-        if (!source) source = 's0';
+        if (!confirmedVideo) {
+          if (sizeBytes === null && sProbe.sizeBytes !== null) sizeBytes = sProbe.sizeBytes;
+          if (!fileType && sProbe.fileType) fileType = sProbe.fileType;
+          if (!fileName && sProbe.fileName) fileName = sProbe.fileName;
+          if (!source) source = 's0';
+        }
 
         if (!origWidth || !origHeight) {
           const fullDecode = await fetchUrlProbe(fullUrl, { allowFullDecode: true });
@@ -737,9 +899,11 @@ async function inspectImageMetadata(rawUrl) {
               origWidth = fullDecode.origWidth;
               origHeight = fullDecode.origHeight;
             }
-            if (sizeBytes === null && fullDecode.sizeBytes !== null) sizeBytes = fullDecode.sizeBytes;
-            if (!fileType && fullDecode.fileType) fileType = fullDecode.fileType;
-            if (!fileName && fullDecode.fileName) fileName = fullDecode.fileName;
+            if (!confirmedVideo) {
+              if (sizeBytes === null && fullDecode.sizeBytes !== null) sizeBytes = fullDecode.sizeBytes;
+              if (!fileType && fullDecode.fileType) fileType = fullDecode.fileType;
+              if (!fileName && fullDecode.fileName) fileName = fullDecode.fileName;
+            }
           }
         }
       } else if (!lastError) {
@@ -766,6 +930,306 @@ async function inspectImageMetadata(rawUrl) {
   };
 }
 
+async function resolveVideoPreviewUrl(urls) {
+  const candidates = Array.isArray(urls)
+    ? urls.map((u) => String(u || '')).filter((u) => isAllowedGoogleVideoUrl(u))
+    : [];
+  if (candidates.length === 0) {
+    return { ok: false, error: 'Keine erlaubte Video-URL vorhanden' };
+  }
+
+  let lastError = '';
+  for (const candidateUrl of candidates) {
+    for (const credentials of ['include', 'omit']) {
+      try {
+        const response = await fetch(candidateUrl, {
+          credentials,
+          referrerPolicy: 'no-referrer',
+          headers: { Range: 'bytes=0-65535' },
+        });
+        if (!response.ok) {
+          lastError = `HTTP ${response.status}`;
+          continue;
+        }
+        const contentType = String(response.headers?.get?.('content-type') || '');
+        const contentRange = String(response.headers?.get?.('content-range') || '');
+        const contentLength = response.headers?.get?.('content-length');
+        const { bytes } = await readResponsePrefixBytes(response, 65536, false);
+        const mimeType = detectVideoMimeFromBytes(bytes, contentType);
+        if (!mimeType) {
+          lastError = 'Keine Videodaten erkannt';
+          continue;
+        }
+        const sizeBytes = parseContentRangeTotal(contentRange) ?? parseContentLength(contentLength);
+        const finalUrl = response.url || candidateUrl;
+        const isDirectStreamable = isGoogleVideoStreamHost(finalUrl);
+        return {
+          ok: true,
+          matchedUrl: candidateUrl,
+          finalUrl,
+          isDirectStreamable,
+          mimeType,
+          sizeBytes,
+        };
+      } catch (err) {
+        lastError = err?.message || 'Netzwerkfehler';
+      }
+    }
+  }
+
+  return { ok: false, error: lastError || 'Kein abspielbarer Videostream gefunden' };
+}
+
+async function streamVideoPreview(urls, { maxBytes = MAX_PREVIEW_VIDEO_BYTES, signal, onMessage } = {}) {
+  const emit = (ev) => {
+    if (typeof onMessage === 'function') onMessage(ev);
+  };
+  const candidates = Array.isArray(urls)
+    ? urls.map((u) => String(u || '')).filter((u) => isAllowedGoogleVideoUrl(u))
+    : [];
+  if (candidates.length === 0) {
+    emit({ type: 'error', reason: 'unavailable', detail: 'Keine erlaubte Video-URL vorhanden', sizeBytes: null });
+    return;
+  }
+
+  const limitBytes = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_PREVIEW_VIDEO_BYTES;
+  let lastError = '';
+  let tooLargeBytes = 0;
+  let attemptId = 0;
+
+  const emitChunkSlices = (id, buf, loadedBytes, totalBytes) => {
+    for (let off = 0; off < buf.length; off += VIDEO_CHUNK_BYTES) {
+      const slice = buf.subarray(off, Math.min(buf.length, off + VIDEO_CHUNK_BYTES));
+      emit({
+        type: 'chunk',
+        attemptId: id,
+        base64: bytesToBase64(slice),
+        loadedBytes,
+        totalBytes,
+      });
+    }
+  };
+
+  for (const candidateUrl of candidates) {
+    if (signal?.aborted) return;
+    let skipCandidateCredentials = false;
+    for (const credentials of ['include', 'omit']) {
+      if (signal?.aborted || skipCandidateCredentials) break;
+      const curAttemptId = ++attemptId;
+      let started = false;
+      try {
+        const response = await fetch(candidateUrl, {
+          credentials,
+          referrerPolicy: 'no-referrer',
+          signal,
+        });
+        if (!response.ok) {
+          lastError = `HTTP ${response.status}`;
+          continue;
+        }
+
+        const contentType = String(response.headers?.get?.('content-type') || '');
+        const contentRange = String(response.headers?.get?.('content-range') || '');
+        const contentLength =
+          parseContentRangeTotal(contentRange) ?? parseContentLength(response.headers?.get?.('content-length'));
+
+        if (contentLength !== null && contentLength > limitBytes) {
+          tooLargeBytes = Math.max(tooLargeBytes, contentLength);
+          lastError = `Video zu groß (${contentLength} Bytes)`;
+          skipCandidateCredentials = true;
+          continue;
+        }
+
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader();
+          const headParts = [];
+          let headLen = 0;
+          let loadedBytes = 0;
+          let mimeType = '';
+          let abortedForLimit = false;
+          let rejectedMime = false;
+
+          try {
+            while (!signal?.aborted) {
+              const step = await reader.read();
+              if (!step || step.done || !step.value) break;
+              const chunk = step.value instanceof Uint8Array ? step.value : new Uint8Array(step.value);
+              if (chunk.length === 0) continue;
+
+              loadedBytes += chunk.length;
+              if (loadedBytes > limitBytes) {
+                abortedForLimit = true;
+                tooLargeBytes = Math.max(tooLargeBytes, loadedBytes);
+                lastError = `Video zu groß (> ${limitBytes} Bytes)`;
+                break;
+              }
+
+              if (!started) {
+                headParts.push(chunk);
+                headLen += chunk.length;
+                if (headLen >= 16) {
+                  const headBuf = new Uint8Array(headLen);
+                  let pos = 0;
+                  for (const p of headParts) {
+                    headBuf.set(p, pos);
+                    pos += p.length;
+                  }
+                  mimeType = detectVideoMimeFromBytes(headBuf, contentType);
+                  if (!mimeType) {
+                    rejectedMime = true;
+                    lastError = 'Keine Videodaten erkannt';
+                    break;
+                  }
+                  started = true;
+                  emit({
+                    type: 'start',
+                    attemptId: curAttemptId,
+                    mimeType,
+                    totalBytes: contentLength,
+                    url: candidateUrl,
+                  });
+                  emitChunkSlices(curAttemptId, headBuf, loadedBytes, contentLength);
+                  headParts.length = 0;
+                }
+              } else {
+                emitChunkSlices(curAttemptId, chunk, loadedBytes, contentLength);
+              }
+            }
+          } finally {
+            if (abortedForLimit || rejectedMime || signal?.aborted) {
+              try {
+                await reader.cancel();
+              } catch (_) {
+                // Stream bereits beendet
+              }
+            }
+          }
+
+          if (signal?.aborted) return;
+          if (abortedForLimit) {
+            if (started) emit({ type: 'retry', attemptId: curAttemptId, reason: 'too-large' });
+            skipCandidateCredentials = true;
+            continue;
+          }
+          if (rejectedMime) {
+            continue;
+          }
+          if (!started && headLen > 0) {
+            const headBuf = new Uint8Array(headLen);
+            let pos = 0;
+            for (const p of headParts) {
+              headBuf.set(p, pos);
+              pos += p.length;
+            }
+            mimeType = detectVideoMimeFromBytes(headBuf, contentType);
+            if (!mimeType) {
+              lastError = 'Keine Videodaten erkannt';
+              continue;
+            }
+            started = true;
+            emit({
+              type: 'start',
+              attemptId: curAttemptId,
+              mimeType,
+              totalBytes: contentLength,
+              url: candidateUrl,
+            });
+            emitChunkSlices(curAttemptId, headBuf, loadedBytes, contentLength);
+          }
+          if (started) {
+            emit({ type: 'done', attemptId: curAttemptId, mimeType, loadedBytes });
+            return;
+          }
+          lastError = 'Leere Videoantwort';
+          continue;
+        }
+
+        // Fallback ohne ReadableStream (z. B. Mocks / ältere Umgebungen)
+        const ab = typeof response.arrayBuffer === 'function' ? await response.arrayBuffer() : null;
+        if (signal?.aborted) return;
+        const rawBytes = ab ? new Uint8Array(ab) : new Uint8Array(0);
+        if (rawBytes.length === 0) {
+          lastError = 'Leere Videoantwort';
+          continue;
+        }
+        if (rawBytes.length > limitBytes) {
+          tooLargeBytes = Math.max(tooLargeBytes, rawBytes.length);
+          lastError = `Video zu groß (${rawBytes.length} Bytes)`;
+          skipCandidateCredentials = true;
+          continue;
+        }
+        const mimeType = detectVideoMimeFromBytes(rawBytes, contentType);
+        if (!mimeType) {
+          lastError = 'Keine Videodaten erkannt';
+          continue;
+        }
+        started = true;
+        emit({
+          type: 'start',
+          attemptId: curAttemptId,
+          mimeType,
+          totalBytes: contentLength ?? rawBytes.length,
+          url: candidateUrl,
+        });
+        emitChunkSlices(curAttemptId, rawBytes, rawBytes.length, contentLength ?? rawBytes.length);
+        emit({ type: 'done', attemptId: curAttemptId, mimeType, loadedBytes: rawBytes.length });
+        return;
+      } catch (err) {
+        if (signal?.aborted) return;
+        lastError = err?.message || 'Netzwerkfehler';
+        if (started) {
+          emit({ type: 'retry', attemptId: curAttemptId, reason: 'network-error' });
+        }
+      }
+    }
+  }
+
+  emit({
+    type: 'error',
+    reason: tooLargeBytes > 0 ? 'too-large' : 'unavailable',
+    detail: lastError || 'Kein abspielbarer Videostream gefunden',
+    sizeBytes: tooLargeBytes > 0 ? tooLargeBytes : null,
+  });
+}
+
+if (typeof chrome?.runtime?.onConnect?.addListener === 'function') {
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!port || port.name !== 'gpkp-video-preview') return;
+    let activeAc = null;
+    let disconnected = false;
+
+    const safePost = (ev) => {
+      if (disconnected) return;
+      try {
+        port.postMessage(ev);
+      } catch (_) {
+        disconnected = true;
+        activeAc?.abort();
+      }
+    };
+
+    port.onDisconnect.addListener(() => {
+      disconnected = true;
+      activeAc?.abort();
+      activeAc = null;
+    });
+
+    port.onMessage.addListener((msg) => {
+      if (!msg || msg.type !== 'start' || disconnected) return;
+      activeAc?.abort();
+      const ac = new AbortController();
+      activeAc = ac;
+      (async () => {
+        await streamVideoPreview(msg.urls, {
+          maxBytes: msg.maxBytes,
+          signal: ac.signal,
+          onMessage: safePost,
+        });
+      })();
+    });
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message) return;
   if (message.type === 'GPKP_HASH_IMAGE') {
@@ -777,8 +1241,67 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
   if (message.type === 'GPKP_INSPECT_IMAGE') {
     (async () => {
-      const result = await inspectImageMetadata(String(message.url || ''));
+      const result = await inspectImageMetadata(String(message.url || ''), {
+        isVideo: Boolean(message.isVideo),
+      });
       sendResponse(result);
+    })();
+    return true;
+  }
+  if (message.type === 'GPKP_RESOLVE_VIDEO') {
+    (async () => {
+      const result = await resolveVideoPreviewUrl(message.urls);
+      sendResponse(result);
+    })();
+    return true;
+  }
+  if (message.type === 'GPKP_FETCH_VIDEO_PREVIEW') {
+    (async () => {
+      let activeAttempt = null;
+      let mimeType = '';
+      let loadedBytes = 0;
+      let chunks = [];
+      let errorResult = null;
+      await streamVideoPreview(message.urls, {
+        maxBytes: message.maxBytes,
+        onMessage: (ev) => {
+          if (ev.type === 'start') {
+            activeAttempt = ev.attemptId;
+            mimeType = ev.mimeType;
+            chunks = [];
+            loadedBytes = 0;
+          } else if (ev.type === 'retry') {
+            if (ev.attemptId === activeAttempt) {
+              chunks = [];
+              loadedBytes = 0;
+              activeAttempt = null;
+            }
+          } else if (ev.type === 'chunk') {
+            if (ev.attemptId === activeAttempt) {
+              chunks.push(ev.base64);
+              loadedBytes = ev.loadedBytes;
+            }
+          } else if (ev.type === 'done') {
+            if (ev.attemptId === activeAttempt) {
+              loadedBytes = ev.loadedBytes;
+            }
+          } else if (ev.type === 'error') {
+            errorResult = {
+              ok: false,
+              reason: ev.reason,
+              error: ev.detail,
+              sizeBytes: ev.sizeBytes ?? null,
+            };
+          }
+        },
+      });
+      if (errorResult) {
+        sendResponse(errorResult);
+      } else if (chunks.length > 0 && mimeType) {
+        sendResponse({ ok: true, mimeType, chunks, loadedBytes });
+      } else {
+        sendResponse({ ok: false, reason: 'unavailable', error: 'Leere Videoantwort', sizeBytes: null });
+      }
     })();
     return true;
   }

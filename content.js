@@ -67,7 +67,19 @@
     confirmBatch: false,
     confirmGroupId: null,
     confirmSelectedDelete: false,
-    resolvingLowerRes: false,
+    similarFilters: {
+      videoOverImage: false,
+      highestResolution: false,
+      earliestTimestamp: false,
+    },
+    filterAppliedIds: new Set(),
+    similarGroupStatuses: new Map(),
+    resolvingFilters: false,
+    previewAbortController: null,
+    previewPort: null,
+    previewTimeoutId: null,
+    videoBlobCache: new Map(),
+    pageDetailsCache: new Map(),
     preview: {
       open: false,
       groupId: '',
@@ -827,56 +839,6 @@
       syncSelectionUIInPlace();
     });
 
-    const selectVideoStillsBtn = document.createElement('button');
-    selectVideoStillsBtn.type = 'button';
-    selectVideoStillsBtn.className = 'gpkp-dup-btn';
-    selectVideoStillsBtn.textContent = '☑ Video-Standbilder anwählen';
-    selectVideoStillsBtn.hidden = true;
-    selectVideoStillsBtn.addEventListener('click', () => {
-      if (dupState.scanning || dupState.deleting || !dupState.results) return;
-      const videoStillIds = getVideoStillIdsFromState();
-      if (videoStillIds.length === 0) return;
-      const allSelected = videoStillIds.every((id) => dupState.selectedPhotoIds.has(id));
-      if (allSelected) {
-        for (const id of videoStillIds) dupState.selectedPhotoIds.delete(id);
-      } else {
-        for (const id of videoStillIds) dupState.selectedPhotoIds.add(id);
-      }
-      if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
-      syncSelectionUIInPlace();
-    });
-
-    const selectSimilarLaterBtn = document.createElement('button');
-    selectSimilarLaterBtn.type = 'button';
-    selectSimilarLaterBtn.className = 'gpkp-dup-btn';
-    selectSimilarLaterBtn.textContent = '☑ Spätere Versionen anwählen';
-    selectSimilarLaterBtn.title = 'Behält pro ähnlicher Gruppe den frühesten Zeitstempel und wählt alle späteren Versionen aus';
-    selectSimilarLaterBtn.hidden = true;
-    selectSimilarLaterBtn.addEventListener('click', () => {
-      if (dupState.scanning || dupState.deleting || dupState.resolvingLowerRes || !dupState.results) return;
-      const laterIds = getSimilarLaterIdsFromState();
-      if (laterIds.length === 0) return;
-      const allSelected = laterIds.every((id) => dupState.selectedPhotoIds.has(id));
-      if (allSelected) {
-        for (const id of laterIds) dupState.selectedPhotoIds.delete(id);
-      } else {
-        for (const id of laterIds) dupState.selectedPhotoIds.add(id);
-      }
-      if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
-      syncSelectionUIInPlace();
-    });
-
-    const selectLowerResBtn = document.createElement('button');
-    selectLowerResBtn.type = 'button';
-    selectLowerResBtn.className = 'gpkp-dup-btn';
-    selectLowerResBtn.textContent = '☑ Geringere Auflösung anwählen';
-    selectLowerResBtn.title =
-      'Wählt bei ähnlichen Fotos mit unterschiedlicher Auflösung die geringere Auflösung aus (Videos & Video-Standbilder ausgenommen)';
-    selectLowerResBtn.hidden = true;
-    selectLowerResBtn.addEventListener('click', () => {
-      handleSelectLowerResClick();
-    });
-
     const batchBtn = document.createElement('button');
     batchBtn.type = 'button';
     batchBtn.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
@@ -888,8 +850,73 @@
       renderDuplicateResults();
     });
 
-    tabsActions.append(selectExactDupsBtn, selectVideoStillsBtn, selectSimilarLaterBtn, selectLowerResBtn, batchBtn);
+    tabsActions.append(selectExactDupsBtn, batchBtn);
     tabsBar.append(tabList, tabsActions);
+
+    // Kombinierbare Prioritäts-Filterleiste für den Tab „Sehr ähnlich“
+    const similarFilterBar = document.createElement('div');
+    similarFilterBar.className = 'gpkp-dup-filter-bar';
+    similarFilterBar.hidden = true;
+
+    const filterLabel = document.createElement('span');
+    filterLabel.className = 'gpkp-dup-filter-label';
+    filterLabel.textContent = 'Auto-Auswahl (Priorität):';
+
+    const filterList = document.createElement('div');
+    filterList.className = 'gpkp-dup-filter-list';
+
+    const createFilterPill = (prio, key, labelText, titleText) => {
+      const pill = document.createElement('label');
+      pill.className = 'gpkp-dup-filter-pill';
+      pill.dataset.active = 'false';
+      pill.title = titleText;
+
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.filter = key;
+      input.addEventListener('change', () => {
+        handleSimilarFilterToggle(key, input.checked);
+      });
+
+      const badge = document.createElement('span');
+      badge.className = 'gpkp-dup-filter-prio';
+      badge.textContent = String(prio);
+
+      const text = document.createElement('span');
+      text.textContent = labelText;
+
+      pill.append(input, badge, text);
+      return { pill, input };
+    };
+
+    const f1 = createFilterPill(
+      1,
+      'videoOverImage',
+      'Video vor Bild',
+      'Priorität 1: Bei Video + Bild immer das Video behalten und das Bild anwählen'
+    );
+    const f2 = createFilterPill(
+      2,
+      'highestResolution',
+      'Höchste Auflösung',
+      'Priorität 2: Bei gleichem Dateityp immer die höchste Auflösung behalten — gewinnt vor Zeitstempel'
+    );
+    const f3 = createFilterPill(
+      3,
+      'earliestTimestamp',
+      'Frühester Zeitstempel',
+      'Priorität 3: Bei gleicher Auflösung und gleichem Dateityp den frühesten Zeitstempel behalten'
+    );
+    const filterVideoOverImage = f1.input;
+    const filterHighestResolution = f2.input;
+    const filterEarliestTimestamp = f3.input;
+    filterList.append(f1.pill, f2.pill, f3.pill);
+
+    const similarFilterSummary = document.createElement('span');
+    similarFilterSummary.className = 'gpkp-dup-filter-summary';
+    similarFilterSummary.textContent = 'Kein Auto-Filter aktiv';
+
+    similarFilterBar.append(filterLabel, filterList, similarFilterSummary);
 
     // Sticky Selection-Action-Bar für direkte Mehrfachauswahl im Modal
     const selectionBar = document.createElement('div');
@@ -934,6 +961,13 @@
     selClearBtn.textContent = 'Auswahl aufheben';
     selClearBtn.addEventListener('click', () => {
       dupState.selectedPhotoIds.clear();
+      dupState.similarFilters = {
+        videoOverImage: false,
+        highestResolution: false,
+        earliestTimestamp: false,
+      };
+      dupState.filterAppliedIds.clear();
+      dupState.similarGroupStatuses.clear();
       dupState.confirmSelectedDelete = false;
       syncSelectionUIInPlace();
     });
@@ -1075,7 +1109,18 @@
     lightboxImg.className = 'gpkp-dup-lightbox-img';
     lightboxImg.alt = 'Vergrößerte Vorschau';
 
-    lightboxImgWrap.appendChild(lightboxImg);
+    const lightboxVideo = document.createElement('video');
+    lightboxVideo.className = 'gpkp-dup-lightbox-video';
+    lightboxVideo.controls = true;
+    lightboxVideo.playsInline = true;
+    lightboxVideo.preload = 'metadata';
+    lightboxVideo.hidden = true;
+
+    const lightboxVideoNote = document.createElement('div');
+    lightboxVideoNote.className = 'gpkp-dup-lightbox-note';
+    lightboxVideoNote.hidden = true;
+
+    lightboxImgWrap.append(lightboxImg, lightboxVideo, lightboxVideoNote);
 
     const lightboxNextBtn = document.createElement('button');
     lightboxNextBtn.type = 'button';
@@ -1114,7 +1159,7 @@
     lightboxPanel.append(lightboxHead, lightboxStage, lightboxFoot);
     lightboxEl.appendChild(lightboxPanel);
 
-    dlg.append(header, notice, controls, progressWrap, tabsBar, selectionBar, selectedConfirmBar, confirmBar, body, lightboxEl);
+    dlg.append(header, notice, controls, progressWrap, tabsBar, similarFilterBar, selectionBar, selectedConfirmBar, confirmBar, body, lightboxEl);
 
     dlg.addEventListener('cancel', (event) => {
       if (dupState.preview.open) {
@@ -1131,6 +1176,7 @@
     dlg.addEventListener('close', () => {
       dlg.returnValue = '';
       closeDupPreview();
+      revokeAllVideoBlobUrls();
       cancelMetadataEnrichment();
       dupState.confirmBatch = false;
       dupState.confirmGroupId = null;
@@ -1172,9 +1218,11 @@
       tabExact,
       tabSimilar,
       selectExactDupsBtn,
-      selectVideoStillsBtn,
-      selectSimilarLaterBtn,
-      selectLowerResBtn,
+      similarFilterBar,
+      filterVideoOverImage,
+      filterHighestResolution,
+      filterEarliestTimestamp,
+      similarFilterSummary,
       batchBtn,
       selectionBar,
       selectionCountText,
@@ -1194,6 +1242,8 @@
       lightboxPrevBtn,
       lightboxNextBtn,
       lightboxImg,
+      lightboxVideo,
+      lightboxVideoNote,
       lightboxBadge,
       lightboxDate,
       lightboxFileMeta,
@@ -1561,6 +1611,9 @@
       if (dupElements) {
         dupElements.statusText.textContent = dupState.lastStatusText;
       }
+      if (hasActiveSimilarFilters()) {
+        applySimilarFiltersToSelection({ skipSync: true });
+      }
       renderDuplicateResults();
     } catch (err) {
       console.error('[Keyboard Pro] Clustering-Fehler:', err);
@@ -1627,6 +1680,7 @@
     for (const id of deletedIds) {
       dupState.manualKeepIds.delete(id);
       dupState.selectedPhotoIds.delete(id);
+      dupState.filterAppliedIds.delete(id);
     }
     dupState.hashedItems = dupState.hashedItems.filter((item) => !deletedIds.has(item.photoId));
     if (dupState.results) {
@@ -1639,6 +1693,11 @@
       }
       for (const g of dupState.results.similarGroups) {
         g.items = g.items.filter((m) => !deletedIds.has(m.photoId));
+      }
+      dupState.results.exactGroups = dupState.results.exactGroups.filter((g) => g.items.length >= 2);
+      dupState.results.similarGroups = dupState.results.similarGroups.filter((g) => g.items.length >= 2);
+      if (hasActiveSimilarFilters()) {
+        applySimilarFiltersToSelection({ skipSync: true });
       }
       updateExactStatsAndRender();
     }
@@ -1667,122 +1726,244 @@
     return Array.from(byId.values());
   }
 
-  function getVideoStillIdsFromState() {
-    const ids = new Set();
-    for (const group of dupState.results?.similarGroups || []) {
-      for (const item of group.items || []) {
-        if (item.isVideoStill && !item.isVideo && item.photoId) {
-          ids.add(item.photoId);
+  function isItemVideo(item) {
+    return Boolean(item && (item.isVideo || isVideoFileType(item.fileMeta?.fileType)));
+  }
+
+  function hasActiveSimilarFilters() {
+    const f = dupState.similarFilters;
+    return Boolean(f?.videoOverImage || f?.highestResolution || f?.earliestTimestamp);
+  }
+
+  function getConfirmedFileTypeKey(item) {
+    if (!item) return '';
+    const rawType = String(item.fileMeta?.fileType || '').toUpperCase();
+    if (isItemVideo(item)) {
+      return isVideoFileType(rawType) ? `VIDEO:${rawType}` : '';
+    }
+    return rawType && !isVideoFileType(rawType) ? `PHOTO:${rawType}` : '';
+  }
+
+  function hasConfirmedResolution(item) {
+    const w = item?.fileMeta?.origWidth;
+    const h = item?.fileMeta?.origHeight;
+    if (!(w > 0 && h > 0)) return false;
+    if (isItemVideo(item) && !isVideoFileType(item?.fileMeta?.fileType)) return false;
+    return true;
+  }
+
+  function evaluateSimilarGroupByPriority(group, filters) {
+    const items = (group?.items || []).filter((it) => it?.photoId);
+    const active = Boolean(
+      filters?.videoOverImage || filters?.highestResolution || filters?.earliestTimestamp
+    );
+    if (items.length < 2 || !active) {
+      return {
+        status: 'idle',
+        reason: '',
+        deleteIds: [],
+        keepIds: items.map((i) => i.photoId),
+        missingItems: [],
+      };
+    }
+
+    const videos = items.filter(isItemVideo);
+    const photos = items.filter((it) => !isItemVideo(it));
+    const deleteIds = new Set();
+    const missingItems = [];
+    let survivors = items;
+
+    const finalize = (status, reason, keepList, missing = missingItems) => {
+      const safeKeep = keepList.map((i) => i.photoId).filter(Boolean);
+      const safeKeepSet = new Set(safeKeep);
+      const safeDelete = Array.from(deleteIds).filter((id) => !safeKeepSet.has(id));
+      if (safeKeep.length === 0) {
+        return {
+          status: 'conflict',
+          reason: reason || 'Konflikt — alle Dateien behalten',
+          deleteIds: [],
+          keepIds: items.map((i) => i.photoId),
+          missingItems: missing,
+        };
+      }
+      return {
+        status,
+        reason,
+        deleteIds: safeDelete,
+        keepIds: safeKeep,
+        missingItems: missing,
+      };
+    };
+
+    // Priorität 1: Bei Video + Bild immer das Video behalten
+    if (videos.length > 0 && photos.length > 0) {
+      if (filters.videoOverImage) {
+        for (const p of photos) deleteIds.add(p.photoId);
+        survivors = videos;
+        if (survivors.length === 1) {
+          return finalize('resolved', 'Video vor Bild', survivors);
+        }
+      } else {
+        return finalize(
+          'conflict',
+          'Video + Bild (Filter „Video vor Bild“ nicht aktiv)',
+          items,
+          []
+        );
+      }
+    }
+
+    if (!filters.highestResolution && !filters.earliestTimestamp) {
+      return finalize(deleteIds.size > 0 ? 'resolved' : 'idle', deleteIds.size > 0 ? 'Video vor Bild' : '', survivors);
+    }
+
+    // Metadaten- & Dateityp-Gate für alle verbleibenden Kandidaten
+    let missingMeta = false;
+    for (const s of survivors) {
+      const typeKey = getConfirmedFileTypeKey(s);
+      const hasRes = hasConfirmedResolution(s);
+      if (!typeKey || !hasRes) {
+        missingMeta = true;
+        if (!dupState.failedMetaIds.has(s.photoId)) {
+          missingItems.push(s);
         }
       }
     }
-    return Array.from(ids);
-  }
+    if (missingMeta) {
+      return finalize('conflict', 'Auflösung/Dateityp fehlt', survivors, missingItems);
+    }
 
-  function compareEarlierTimestamp(a, b) {
-    const aHas = Number.isFinite(a?.timestampMs) && a.timestampMs > 0;
-    const bHas = Number.isFinite(b?.timestampMs) && b.timestampMs > 0;
-    if (aHas && bHas && a.timestampMs !== b.timestampMs) return a.timestampMs - b.timestampMs;
-    if (aHas !== bHas) return aHas ? -1 : 1;
-    const aOrd = Number.isFinite(a?.gridOrder) ? a.gridOrder : Number.MAX_SAFE_INTEGER;
-    const bOrd = Number.isFinite(b?.gridOrder) ? b.gridOrder : Number.MAX_SAFE_INTEGER;
-    if (aOrd !== bOrd) return aOrd - bOrd;
-    return String(a?.photoId || '').localeCompare(String(b?.photoId || ''));
-  }
+    const typeKeys = new Set(survivors.map(getConfirmedFileTypeKey));
+    if (typeKeys.size > 1) {
+      return finalize('conflict', 'Unterschiedliche Dateitypen', survivors, []);
+    }
 
-  function getSimilarLaterIdsFromState() {
-    const ids = new Set();
-    for (const group of dupState.results?.similarGroups || []) {
-      const items = (group.items || []).filter((it) => it?.photoId);
-      if (items.length < 2) continue;
-      const ordered = [...items].sort(compareEarlierTimestamp);
-      for (let i = 1; i < ordered.length; i++) {
-        ids.add(ordered[i].photoId);
+    // Priorität 2: Bei gleichem Dateityp gewinnt immer die höchste Auflösung
+    const scored = survivors.map((s) => ({
+      item: s,
+      pixels: s.fileMeta.origWidth * s.fileMeta.origHeight,
+    }));
+    let maxPixels = 0;
+    let minPixels = Infinity;
+    for (const entry of scored) {
+      if (entry.pixels > maxPixels) maxPixels = entry.pixels;
+      if (entry.pixels < minPixels) minPixels = entry.pixels;
+    }
+
+    if (maxPixels > minPixels) {
+      if (filters.highestResolution) {
+        for (const entry of scored) {
+          if (entry.pixels < maxPixels) deleteIds.add(entry.item.photoId);
+        }
+        const topRes = scored.filter((entry) => entry.pixels === maxPixels).map((entry) => entry.item);
+        if (topRes.length === 1) {
+          return finalize('resolved', 'Höchste Auflösung', topRes, []);
+        }
+        survivors = topRes;
+      } else {
+        return finalize(
+          'conflict',
+          'Unterschiedliche Auflösung (Auflösungs-Filter aus)',
+          survivors,
+          []
+        );
       }
     }
-    return Array.from(ids);
-  }
 
-  function getSimilarLowerResInfoFromState() {
-    const lowerResIds = new Set();
-    const missingMap = new Map();
-    for (const group of dupState.results?.similarGroups || []) {
-      const candidates = (group.items || []).filter(
-        (item) =>
-          item?.photoId &&
-          !item.isVideo &&
-          !item.isVideoStill &&
-          !isVideoFileType(item.fileMeta?.fileType)
+    // Priorität 3: Bei gleicher Auflösung und gleichem Dateityp gewinnt der früheste Zeitstempel
+    if (!filters.earliestTimestamp) {
+      return finalize(
+        deleteIds.size > 0 ? 'resolved' : 'idle',
+        deleteIds.size > 0 ? 'Höchste Auflösung' : '',
+        survivors,
+        []
       );
-      if (candidates.length < 2) continue;
+    }
 
-      const resolved = [];
-      for (const item of candidates) {
-        const w = item.fileMeta?.origWidth;
-        const h = item.fileMeta?.origHeight;
-        if (w > 0 && h > 0) {
-          resolved.push({ item, pixels: w * h });
-        } else if (!dupState.failedMetaIds.has(item.photoId) && !missingMap.has(item.photoId)) {
-          missingMap.set(item.photoId, item);
-        }
-      }
+    const missingTs = survivors.some((s) => !Number.isFinite(s.timestampMs) || s.timestampMs <= 0);
+    if (missingTs) {
+      return finalize('conflict', 'Zeitstempel fehlt', survivors, []);
+    }
 
-      if (resolved.length >= 2) {
-        let maxPixels = 0;
-        for (const r of resolved) {
-          if (r.pixels > maxPixels) maxPixels = r.pixels;
-        }
-        for (const r of resolved) {
-          if (r.pixels < maxPixels) {
-            lowerResIds.add(r.item.photoId);
+    let minTs = Infinity;
+    for (const s of survivors) {
+      if (s.timestampMs < minTs) minTs = s.timestampMs;
+    }
+    const earliest = survivors.filter((s) => s.timestampMs === minTs);
+    if (earliest.length > 1) {
+      return finalize('conflict', 'Gleicher frühester Zeitstempel', survivors, []);
+    }
+
+    for (const s of survivors) {
+      if (s.photoId !== earliest[0].photoId) deleteIds.add(s.photoId);
+    }
+    return finalize('resolved', 'Frühester Zeitstempel', [earliest[0]], []);
+  }
+
+  function applySimilarFiltersToSelection({ skipSync = false } = {}) {
+    const nextFilterIds = new Set();
+    const nextStatuses = new Map();
+    const missingMap = new Map();
+    const active = hasActiveSimilarFilters();
+
+    if (active && dupState.results?.similarGroups) {
+      for (const group of dupState.results.similarGroups) {
+        const res = evaluateSimilarGroupByPriority(group, dupState.similarFilters);
+        nextStatuses.set(group.id, res);
+        for (const id of res.deleteIds) nextFilterIds.add(id);
+        for (const m of res.missingItems) {
+          if (m?.photoId && !missingMap.has(m.photoId)) {
+            missingMap.set(m.photoId, m);
           }
         }
       }
     }
+
+    for (const oldId of dupState.filterAppliedIds) {
+      dupState.selectedPhotoIds.delete(oldId);
+    }
+    for (const nextId of nextFilterIds) {
+      dupState.selectedPhotoIds.add(nextId);
+    }
+    dupState.filterAppliedIds = nextFilterIds;
+    dupState.similarGroupStatuses = nextStatuses;
+    if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+    if (!skipSync) syncSelectionUIInPlace();
     return {
-      lowerResIds: Array.from(lowerResIds),
+      deleteCount: nextFilterIds.size,
       missingItems: Array.from(missingMap.values()),
     };
   }
 
-  async function handleSelectLowerResClick() {
-    if (dupState.scanning || dupState.deleting || dupState.resolvingLowerRes || !dupState.results) return;
-    let info = getSimilarLowerResInfoFromState();
+  async function handleSimilarFilterToggle(filterKey, checked) {
+    if (dupState.scanning || dupState.deleting || !dupState.results) return;
+    if (!dupState.similarFilters || !(filterKey in dupState.similarFilters)) return;
 
-    if (info.missingItems.length > 0) {
-      dupState.resolvingLowerRes = true;
+    dupState.similarFilters[filterKey] = Boolean(checked);
+    let evalRes = applySimilarFiltersToSelection();
+
+    const needsMetaCheck = Boolean(
+      dupState.similarFilters.highestResolution || dupState.similarFilters.earliestTimestamp
+    );
+    if (needsMetaCheck && evalRes.missingItems.length > 0 && !dupState.resolvingFilters) {
+      dupState.resolvingFilters = true;
       cancelMetadataEnrichment();
       if (dupElements?.statusText) {
-        dupElements.statusText.textContent = `Prüfe Auflösungen für ${info.missingItems.length} ähnliche Fotos…`;
+        dupElements.statusText.textContent = `Prüfe Auflösungen & Dateitypen für ${evalRes.missingItems.length} ähnliche Dateien…`;
         dupElements.statusText.dataset.tone = 'info';
       }
       syncSelectionUIInPlace();
       try {
-        await enrichVisibleCardMetadata(info.missingItems);
+        await enrichVisibleCardMetadata(evalRes.missingItems, { forceVideoUpgrade: true });
       } finally {
-        dupState.resolvingLowerRes = false;
+        dupState.resolvingFilters = false;
       }
-      info = getSimilarLowerResInfoFromState();
       if (dupElements?.statusText) {
         dupElements.statusText.textContent = dupState.lastStatusText;
         dupElements.statusText.dataset.tone = dupState.lastStatusTone || 'info';
       }
+      applySimilarFiltersToSelection();
     }
-
-    if (info.lowerResIds.length === 0) {
-      showToast('ℹ️ Keine ähnlichen Fotos mit unterschiedlicher Auflösung gefunden', 'info');
-      syncSelectionUIInPlace();
-      return;
-    }
-
-    const allSelected = info.lowerResIds.every((id) => dupState.selectedPhotoIds.has(id));
-    if (allSelected) {
-      for (const id of info.lowerResIds) dupState.selectedPhotoIds.delete(id);
-    } else {
-      for (const id of info.lowerResIds) dupState.selectedPhotoIds.add(id);
-    }
-    if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
-    syncSelectionUIInPlace();
   }
 
   function buildPreviewImageUrl(thumbUrl) {
@@ -1808,6 +1989,442 @@
     return raw;
   }
 
+  function buildFifeVideoVariantUrls(thumbUrl, fifeBaseUrls, variant) {
+    const out = [];
+    const seen = new Set();
+    const pushBase = (raw) => {
+      if (!raw) return;
+      try {
+        const parsed = new URL(raw);
+        const host = parsed.hostname.toLowerCase();
+        const isFife =
+          host.endsWith('googleusercontent.com') ||
+          host.endsWith('usercontent.google.com') ||
+          host.endsWith('ggpht.com');
+        if (!isFife) return;
+        const eqIdx = parsed.pathname.lastIndexOf('=');
+        const basePath = eqIdx > 0 ? parsed.pathname.slice(0, eqIdx) : parsed.pathname;
+        parsed.pathname = `${basePath}=${variant}`;
+        const str = parsed.toString();
+        if (!seen.has(str)) {
+          seen.add(str);
+          out.push(str);
+        }
+      } catch (_) {
+        // Ignorieren
+      }
+    };
+    pushBase(thumbUrl);
+    for (const base of fifeBaseUrls || []) pushBase(base);
+    return out;
+  }
+
+  function setCachedVideoBlobUrl(photoId, blobUrl) {
+    if (!photoId || !blobUrl) return;
+    const cache = dupState.videoBlobCache;
+    if (cache.has(photoId)) {
+      const existing = cache.get(photoId);
+      cache.delete(photoId);
+      if (existing && existing !== blobUrl && typeof URL?.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(existing);
+        } catch (_) {
+          // Ignorieren
+        }
+      }
+    }
+    cache.set(photoId, blobUrl);
+    while (cache.size > 3) {
+      const oldestKey = cache.keys().next().value;
+      const oldestUrl = cache.get(oldestKey);
+      cache.delete(oldestKey);
+      if (oldestUrl && typeof URL?.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(oldestUrl);
+        } catch (_) {
+          // Ignorieren
+        }
+      }
+    }
+  }
+
+  function revokeAllVideoBlobUrls() {
+    const cache = dupState.videoBlobCache;
+    for (const url of cache.values()) {
+      if (url && typeof URL?.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {
+          // Ignorieren
+        }
+      }
+    }
+    cache.clear();
+  }
+
+  function stopDupPreviewVideo() {
+    if (dupState.previewTimeoutId) {
+      clearTimeout(dupState.previewTimeoutId);
+      dupState.previewTimeoutId = null;
+    }
+    if (dupState.previewAbortController) {
+      dupState.previewAbortController.abort();
+      dupState.previewAbortController = null;
+    }
+    if (dupState.previewPort) {
+      try {
+        dupState.previewPort.disconnect();
+      } catch (_) {
+        // Ignorieren
+      }
+      dupState.previewPort = null;
+    }
+    const video = dupElements?.lightboxVideo;
+    if (video) {
+      video.onerror = null;
+      video.onloadeddata = null;
+      video.oncanplay = null;
+      try {
+        if (typeof video.pause === 'function') video.pause();
+      } catch (_) {
+        // Ignorieren
+      }
+      video.removeAttribute('src');
+      video.removeAttribute('poster');
+      try {
+        if (typeof video.load === 'function') video.load();
+      } catch (_) {
+        // Ignorieren
+      }
+      video.hidden = true;
+    }
+    if (dupElements?.lightboxVideoNote) {
+      dupElements.lightboxVideoNote.hidden = true;
+      dupElements.lightboxVideoNote.textContent = '';
+      dupElements.lightboxVideoNote.removeAttribute('data-tone');
+    }
+  }
+
+  function fetchVideoBlobViaBackground(urls, { signal, onProgress } = {}) {
+    return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve({ ok: false, reason: 'aborted', detail: 'aborted', sizeBytes: null });
+        return;
+      }
+
+      const assembleBlob = (chunks, mimeType, loadedBytes) => {
+        try {
+          const byteParts = chunks.map((b64) => base64ToBytes(b64));
+          const blob = new Blob(byteParts, { type: mimeType || 'video/mp4' });
+          const blobUrl = URL.createObjectURL(blob);
+          return { ok: true, blobUrl, mimeType: mimeType || 'video/mp4', loadedBytes };
+        } catch (err) {
+          return {
+            ok: false,
+            reason: 'blob-error',
+            detail: err?.message || 'Blob-Erstellung fehlgeschlagen',
+            sizeBytes: null,
+          };
+        }
+      };
+
+      if (typeof chrome?.runtime?.connect === 'function') {
+        let settled = false;
+        let port = null;
+        let activeAttempt = null;
+        let mimeType = '';
+        let chunks = [];
+        let loadedBytes = 0;
+
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          if (signal) signal.removeEventListener('abort', onAbort);
+          if (dupState.previewPort === port) dupState.previewPort = null;
+          try {
+            port?.disconnect?.();
+          } catch (_) {
+            // Ignorieren
+          }
+          resolve(result);
+        };
+
+        const onAbort = () => {
+          finish({ ok: false, reason: 'aborted', detail: 'aborted', sizeBytes: null });
+        };
+
+        try {
+          port = chrome.runtime.connect({ name: 'gpkp-video-preview' });
+          dupState.previewPort = port;
+          if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+          port.onDisconnect.addListener(() => {
+            finish({ ok: false, reason: 'unavailable', detail: 'Verbindung getrennt', sizeBytes: null });
+          });
+
+          port.onMessage.addListener((ev) => {
+            if (!ev || settled) return;
+            if (ev.type === 'start') {
+              activeAttempt = ev.attemptId;
+              mimeType = ev.mimeType || 'video/mp4';
+              chunks = [];
+              loadedBytes = 0;
+              onProgress?.(0, ev.totalBytes || null);
+            } else if (ev.type === 'retry') {
+              if (ev.attemptId === activeAttempt) {
+                activeAttempt = null;
+                chunks = [];
+                loadedBytes = 0;
+              }
+            } else if (ev.type === 'chunk') {
+              if (ev.attemptId === activeAttempt && ev.base64) {
+                chunks.push(ev.base64);
+                loadedBytes = ev.loadedBytes || loadedBytes;
+                onProgress?.(loadedBytes, ev.totalBytes || null);
+              }
+            } else if (ev.type === 'done') {
+              if (ev.attemptId === activeAttempt && chunks.length > 0) {
+                finish(assembleBlob(chunks, mimeType, ev.loadedBytes || loadedBytes));
+              } else {
+                finish({ ok: false, reason: 'unavailable', detail: 'Leere Videoantwort', sizeBytes: null });
+              }
+            } else if (ev.type === 'error') {
+              finish({
+                ok: false,
+                reason: ev.reason || 'unavailable',
+                detail: ev.detail || 'Video nicht ladbar',
+                sizeBytes: ev.sizeBytes ?? null,
+              });
+            }
+          });
+
+          port.postMessage({ type: 'start', urls });
+        } catch (err) {
+          finish({ ok: false, reason: 'unavailable', detail: err?.message || 'Port-Fehler', sizeBytes: null });
+        }
+        return;
+      }
+
+      if (typeof chrome?.runtime?.sendMessage === 'function') {
+        chrome.runtime
+          .sendMessage({ type: 'GPKP_FETCH_VIDEO_PREVIEW', urls })
+          .then((res) => {
+            if (signal?.aborted) {
+              resolve({ ok: false, reason: 'aborted', detail: 'aborted', sizeBytes: null });
+              return;
+            }
+            if (res?.ok && Array.isArray(res.chunks) && res.chunks.length > 0) {
+              resolve(assembleBlob(res.chunks, res.mimeType || 'video/mp4', res.loadedBytes || 0));
+            } else {
+              resolve({
+                ok: false,
+                reason: res?.reason || 'unavailable',
+                detail: res?.error || 'Video nicht ladbar',
+                sizeBytes: res?.sizeBytes ?? null,
+              });
+            }
+          })
+          .catch((err) => {
+            resolve({
+              ok: false,
+              reason: 'unavailable',
+              detail: err?.message || 'Nachrichten-Fehler',
+              sizeBytes: null,
+            });
+          });
+        return;
+      }
+
+      resolve({ ok: false, reason: 'unavailable', detail: 'Keine Hintergrund-API', sizeBytes: null });
+    });
+  }
+
+  async function loadDupPreviewVideo(item, posterUrl) {
+    const video = dupElements?.lightboxVideo;
+    const img = dupElements?.lightboxImg;
+    const note = dupElements?.lightboxVideoNote;
+    if (!video || !img) return;
+
+    stopDupPreviewVideo();
+
+    const ac = new AbortController();
+    dupState.previewAbortController = ac;
+    const expectedPhotoId = item.photoId;
+
+    const isStillCurrent = () =>
+      !ac.signal.aborted &&
+      dupState.preview.open &&
+      dupState.preview.items[dupState.preview.index]?.photoId === expectedPhotoId;
+
+    const setNote = (text, tone = 'info') => {
+      if (!note || !isStillCurrent()) return;
+      if (!text) {
+        note.hidden = true;
+        note.textContent = '';
+        note.removeAttribute('data-tone');
+      } else {
+        note.dataset.tone = tone;
+        note.textContent = text;
+        note.hidden = false;
+      }
+    };
+
+    img.hidden = true;
+    video.hidden = false;
+    video.preload = 'auto';
+    video.poster = posterUrl || item.thumbUrl || '';
+    setNote('⏳ Lade Video…', 'info');
+
+    const tryPlayVideoUrl = (srcUrl, { timeoutMs = 5500 } = {}) =>
+      new Promise((resolve) => {
+        if (!srcUrl || !isStillCurrent()) {
+          resolve(false);
+          return;
+        }
+        let settled = false;
+        const done = (ok) => {
+          if (settled) return;
+          settled = true;
+          if (dupState.previewTimeoutId) {
+            clearTimeout(dupState.previewTimeoutId);
+            dupState.previewTimeoutId = null;
+          }
+          ac.signal.removeEventListener('abort', onAbort);
+          video.onerror = null;
+          video.onloadeddata = null;
+          video.oncanplay = null;
+          if (ok && isStillCurrent()) {
+            setNote('', 'info');
+            try {
+              const p = video.play?.();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (_) {
+              // Autoplay evtl. blockiert — Nutzer kann Play klicken
+            }
+          }
+          resolve(ok);
+        };
+        const onAbort = () => done(false);
+        ac.signal.addEventListener('abort', onAbort, { once: true });
+
+        video.onerror = () => done(false);
+        video.onloadeddata = () => done(true);
+        video.oncanplay = () => done(true);
+        dupState.previewTimeoutId = setTimeout(() => done(false), timeoutMs);
+
+        video.src = srcUrl;
+        try {
+          if (typeof video.load === 'function') video.load();
+        } catch (_) {
+          done(false);
+        }
+      });
+
+    // Check 0: Bereits gecachte Blob-URL
+    if (dupState.videoBlobCache.has(expectedPhotoId)) {
+      const cachedBlobUrl = dupState.videoBlobCache.get(expectedPhotoId);
+      if (await tryPlayVideoUrl(cachedBlobUrl, { timeoutMs: 8000 })) return;
+    }
+    if (!isStillCurrent()) return;
+
+    // Check 1: Live-<video>-Element im Raster-DOM
+    try {
+      const liveTile =
+        typeof actions.findGridTileLink === 'function'
+          ? actions.findGridTileLink(expectedPhotoId)
+          : document.querySelector(`a[href*="/photo/${expectedPhotoId}"]`);
+      const liveVideo = liveTile?.querySelector?.('video') || liveTile?.parentElement?.querySelector?.('video');
+      const liveSrc = liveVideo?.currentSrc || liveVideo?.src || '';
+      if (liveSrc && (await tryPlayVideoUrl(liveSrc))) return;
+    } catch (_) {
+      // Weiter mit Seiten-HTML
+    }
+    if (!isStillCurrent()) return;
+
+    // Check 2: /photo/<id>-Seite parsen (googlevideo, video-downloads, FIFE base URLs)
+    const pageDetails = item.href
+      ? await fetchPhotoPageDetails(item.href, expectedPhotoId, ac.signal, { preferVideo: true })
+      : null;
+    if (!isStillCurrent()) return;
+
+    for (const gvUrl of pageDetails?.googlevideoUrls || []) {
+      if (await tryPlayVideoUrl(gvUrl)) return;
+      if (!isStillCurrent()) return;
+    }
+
+    // Check 3: Authentifizierte CDN-Kandidaten aufbauen (=m22 -> =m18 -> video-downloads -> =dv)
+    const candidates = [];
+    const seen = new Set();
+    const pushCand = (u) => {
+      if (u && !seen.has(u)) {
+        seen.add(u);
+        candidates.push(u);
+      }
+    };
+    for (const u of buildFifeVideoVariantUrls(item.thumbUrl, pageDetails?.fifeBaseUrls, 'm22')) pushCand(u);
+    for (const u of buildFifeVideoVariantUrls(item.thumbUrl, pageDetails?.fifeBaseUrls, 'm18')) pushCand(u);
+    for (const u of pageDetails?.videoDownloadUrls || []) pushCand(u);
+    for (const u of buildFifeVideoVariantUrls(item.thumbUrl, pageDetails?.fifeBaseUrls, 'dv')) pushCand(u);
+
+    // Check 4: Schnelle Redirect-Prüfung über Service Worker (GPKP_RESOLVE_VIDEO)
+    if (candidates.length > 0 && typeof chrome?.runtime?.sendMessage === 'function') {
+      try {
+        const resolved = await chrome.runtime.sendMessage({
+          type: 'GPKP_RESOLVE_VIDEO',
+          urls: candidates,
+        });
+        if (!isStillCurrent()) return;
+        if (resolved?.ok && resolved.isDirectStreamable && resolved.finalUrl) {
+          if (await tryPlayVideoUrl(resolved.finalUrl)) return;
+          if (!isStillCurrent()) return;
+        }
+      } catch (_) {
+        // Weiter mit Port-Streaming
+      }
+    }
+
+    // Check 5: Authentifizierter Streaming-Proxy im Service Worker -> Blob-URL
+    let lastErrorReason = 'unavailable';
+    if (candidates.length > 0) {
+      const blobRes = await fetchVideoBlobViaBackground(candidates, {
+        signal: ac.signal,
+        onProgress: (loadedBytes, totalBytes) => {
+          if (!isStillCurrent()) return;
+          const loadedText = formatFileSize(loadedBytes) || '0 KB';
+          const totalText = totalBytes ? ` / ${formatFileSize(totalBytes)}` : '';
+          setNote(`⏳ Lade Video… ${loadedText}${totalText}`, 'info');
+        },
+      });
+      if (!isStillCurrent()) {
+        if (blobRes?.ok && blobRes.blobUrl && typeof URL?.revokeObjectURL === 'function') {
+          try {
+            URL.revokeObjectURL(blobRes.blobUrl);
+          } catch (_) {
+            // Ignorieren
+          }
+        }
+        return;
+      }
+      if (blobRes?.ok && blobRes.blobUrl) {
+        setCachedVideoBlobUrl(expectedPhotoId, blobRes.blobUrl);
+        if (await tryPlayVideoUrl(blobRes.blobUrl, { timeoutMs: 8000 })) return;
+      } else if (blobRes?.reason) {
+        lastErrorReason = blobRes.reason;
+      }
+    }
+
+    if (!isStillCurrent()) return;
+    video.onerror = null;
+    video.hidden = true;
+    img.hidden = false;
+    setNote(
+      lastErrorReason === 'too-large'
+        ? 'Video zu groß für Direktvorschau (> 35 MB) — „↗ Extern öffnen“ nutzen.'
+        : 'Video konnte hier nicht direkt abgespielt werden — „↗ Extern öffnen“ nutzen.',
+      'warning'
+    );
+  }
+
   function openDupPreview(group, itemIndex, groupDisplayTitle) {
     const items = (group?.items || []).filter(Boolean);
     if (items.length === 0) return;
@@ -1824,6 +2441,7 @@
 
   function closeDupPreview() {
     dupState.preview.open = false;
+    stopDupPreviewVideo();
     if (dupElements?.lightboxEl) {
       dupElements.lightboxEl.hidden = true;
     }
@@ -1872,7 +2490,8 @@
       lightboxFileMeta,
     } = dupElements;
 
-    const posText = `Bild ${index + 1} / ${items.length}`;
+    const itemIsVideo = isItemVideo(item);
+    const posText = `${itemIsVideo ? 'Video' : 'Bild'} ${index + 1} / ${items.length}`;
     lightboxTitle.textContent = groupTitle ? `${posText} · ${groupTitle}` : posText;
 
     const highResUrl = buildPreviewImageUrl(item.thumbUrl);
@@ -1884,7 +2503,14 @@
       }
     };
     lightboxImg.src = highResUrl || item.thumbUrl || '';
-    lightboxImg.alt = item.displayDate || (item.isVideo ? 'Video-Vorschau' : 'Bildvorschau');
+    lightboxImg.alt = item.displayDate || (itemIsVideo ? 'Video-Vorschau' : 'Bildvorschau');
+
+    if (itemIsVideo) {
+      loadDupPreviewVideo(item, highResUrl);
+    } else {
+      stopDupPreviewVideo();
+      lightboxImg.hidden = false;
+    }
 
     const single = items.length <= 1;
     lightboxPrevBtn.hidden = single;
@@ -1899,7 +2525,7 @@
       lightboxOpenLink.hidden = true;
     }
 
-    if (item.isVideo) {
+    if (itemIsVideo) {
       lightboxBadge.className = 'gpkp-dup-badge gpkp-dup-badge-video-still';
       lightboxBadge.textContent = item.videoDuration ? `🎬 Video · ${item.videoDuration}` : '🎬 Video';
       lightboxBadge.hidden = false;
@@ -1941,9 +2567,11 @@
     if (!dupElements) return;
     const {
       selectExactDupsBtn,
-      selectVideoStillsBtn,
-      selectSimilarLaterBtn,
-      selectLowerResBtn,
+      similarFilterBar,
+      filterVideoOverImage,
+      filterHighestResolution,
+      filterEarliestTimestamp,
+      similarFilterSummary,
       selectionBar,
       selectionCountText,
       selDeleteBtn,
@@ -1958,7 +2586,7 @@
     } = dupElements;
 
     const selectedCount = dupState.selectedPhotoIds.size;
-    const busy = Boolean(dupState.scanning || dupState.deleting || dupState.resolvingLowerRes);
+    const busy = Boolean(dupState.scanning || dupState.deleting || dupState.resolvingFilters);
 
     if (selectionBar) {
       selectionBar.hidden = selectedCount === 0 || Boolean(dupState.scanning);
@@ -2013,52 +2641,39 @@
       }
     }
 
-    if (selectVideoStillsBtn) {
-      const videoStillIds = getVideoStillIdsFromState();
-      const showSelectVideoStills =
-        dupState.activeTab === 'similar' && videoStillIds.length > 0 && !dupState.scanning;
-      selectVideoStillsBtn.hidden = !showSelectVideoStills;
-      selectVideoStillsBtn.disabled = busy;
-      if (showSelectVideoStills) {
-        const allSelected = videoStillIds.every((id) => dupState.selectedPhotoIds.has(id));
-        selectVideoStillsBtn.textContent = allSelected
-          ? `☐ Video-Standbilder abwählen (${videoStillIds.length})`
-          : `☑ Video-Standbilder anwählen (${videoStillIds.length})`;
-      }
-    }
+    if (similarFilterBar) {
+      const simCount = dupState.results?.similarGroups?.length || 0;
+      const showFilterBar = dupState.activeTab === 'similar' && simCount > 0 && !dupState.scanning;
+      similarFilterBar.hidden = !showFilterBar;
 
-    if (selectSimilarLaterBtn) {
-      const similarLaterIds = getSimilarLaterIdsFromState();
-      const showSelectSimilarLater =
-        dupState.activeTab === 'similar' && similarLaterIds.length > 0 && !dupState.scanning;
-      selectSimilarLaterBtn.hidden = !showSelectSimilarLater;
-      selectSimilarLaterBtn.disabled = busy;
-      if (showSelectSimilarLater) {
-        const allSelected = similarLaterIds.every((id) => dupState.selectedPhotoIds.has(id));
-        selectSimilarLaterBtn.textContent = allSelected
-          ? `☐ Spätere Versionen abwählen (${similarLaterIds.length})`
-          : `☑ Spätere Versionen anwählen (${similarLaterIds.length})`;
-      }
-    }
+      const syncFilterInput = (input, key) => {
+        if (!input) return;
+        const active = Boolean(dupState.similarFilters?.[key]);
+        input.checked = active;
+        input.disabled = busy;
+        if (input.parentElement) {
+          input.parentElement.dataset.active = String(active);
+        }
+      };
+      syncFilterInput(filterVideoOverImage, 'videoOverImage');
+      syncFilterInput(filterHighestResolution, 'highestResolution');
+      syncFilterInput(filterEarliestTimestamp, 'earliestTimestamp');
 
-    if (selectLowerResBtn) {
-      const { lowerResIds, missingItems } = getSimilarLowerResInfoFromState();
-      const showSelectLowerRes =
-        dupState.activeTab === 'similar' &&
-        !dupState.scanning &&
-        (lowerResIds.length > 0 || missingItems.length > 0);
-      selectLowerResBtn.hidden = !showSelectLowerRes;
-      selectLowerResBtn.disabled = busy;
-      if (showSelectLowerRes) {
-        if (dupState.resolvingLowerRes) {
-          selectLowerResBtn.textContent = '⏳ Prüfe Auflösungen…';
-        } else if (lowerResIds.length > 0) {
-          const allSelected = lowerResIds.every((id) => dupState.selectedPhotoIds.has(id));
-          selectLowerResBtn.textContent = allSelected
-            ? `☐ Geringere Auflösung abwählen (${lowerResIds.length})`
-            : `☑ Geringere Auflösung anwählen (${lowerResIds.length})`;
+      if (similarFilterSummary) {
+        if (dupState.resolvingFilters) {
+          similarFilterSummary.textContent = '⏳ Prüfe Auflösungen & Dateitypen…';
+        } else if (!hasActiveSimilarFilters()) {
+          similarFilterSummary.textContent = 'Kein Auto-Filter aktiv';
         } else {
-          selectLowerResBtn.textContent = '☑ Geringere Auflösung prüfen & anwählen';
+          let conflictCount = 0;
+          for (const st of dupState.similarGroupStatuses.values()) {
+            if (st?.status === 'conflict') conflictCount++;
+          }
+          const appliedCount = dupState.filterAppliedIds.size;
+          similarFilterSummary.textContent =
+            conflictCount > 0
+              ? `${appliedCount} angewählt · ${conflictCount} Konflikt${conflictCount === 1 ? '' : 'e'} (alle behalten)`
+              : `${appliedCount} angewählt`;
         }
       }
     }
@@ -2099,6 +2714,21 @@
         );
         btn.textContent = allInGroup ? '☑ Gruppe abwählen' : '☑ Gruppe anwählen';
         btn.disabled = busy;
+      }
+    }
+
+    const conflictBadges = body.querySelectorAll('[data-group-conflict-id]');
+    for (const badge of conflictBadges) {
+      const st = dupState.similarGroupStatuses.get(badge.dataset.groupConflictId);
+      if (hasActiveSimilarFilters() && st?.status === 'conflict') {
+        badge.hidden = false;
+        badge.textContent = '⚖️ Konflikt — alle behalten';
+        if (st.reason) badge.setAttribute('title', st.reason);
+        else badge.removeAttribute('title');
+      } else {
+        badge.hidden = true;
+        badge.textContent = '';
+        badge.removeAttribute('title');
       }
     }
   }
@@ -2230,29 +2860,147 @@
     return ext.toUpperCase();
   }
 
-  async function fetchPhotoPageMetaFallback(href, signal) {
-    if (typeof fetch !== 'function' || !window.location?.origin || !href) return null;
+  function unescapeGoogleHtmlStrings(html) {
+    let text = String(html || '');
+    for (let pass = 0; pass < 2; pass++) {
+      text = text
+        .replace(/\\\\u003d|\\u003d/gi, '=')
+        .replace(/\\\\u0026|\\u0026/gi, '&')
+        .replace(/\\\\u002f|\\u002f/gi, '/')
+        .replace(/\\\\u003a|\\u003a/gi, ':')
+        .replace(/\\\\u003f|\\u003f/gi, '?')
+        .replace(/\\\\u0025|\\u0025/gi, '%')
+        .replace(/\\\\\//g, '/')
+        .replace(/\\\//g, '/')
+        .replace(/&amp;/gi, '&');
+    }
+    return text;
+  }
+
+  function extractItagFromUrl(rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      const itag = parsed.searchParams.get('itag');
+      return itag ? parseInt(itag, 10) : 0;
+    } catch (_) {
+      const m = String(rawUrl || '').match(/[?&]itag=(\d+)/i);
+      return m ? parseInt(m[1], 10) : 0;
+    }
+  }
+
+  function getProgressiveItagRank(rawUrl) {
+    const itag = extractItagFromUrl(rawUrl);
+    if (itag === 22) return 4;
+    if (itag === 37) return 3;
+    if (itag === 59) return 2;
+    if (itag === 18) return 1;
+    return 0;
+  }
+
+  function isAudioOnlyVideoUrl(rawUrl) {
+    const lower = String(rawUrl || '').toLowerCase();
+    if (lower.includes('mime=audio')) return true;
+    const itag = extractItagFromUrl(rawUrl);
+    return itag === 140 || itag === 141 || itag === 249 || itag === 250 || itag === 251;
+  }
+
+  async function fetchPhotoPageDetails(href, photoId, signal, { preferVideo = false } = {}) {
+    const cacheKey = String(photoId || href || '');
+    if (cacheKey && dupState.pageDetailsCache.has(cacheKey)) {
+      const cached = dupState.pageDetailsCache.get(cacheKey);
+      if (cached && (!preferVideo || cached._preferVideo || isVideoFileType(cached.fileType))) {
+        return cached;
+      }
+    }
+    if (typeof fetch !== 'function' || !href) return null;
+    const baseHref =
+      window.location?.href ||
+      (window.location?.origin ? `${window.location.origin}${window.location.pathname || '/'}` : '');
+    if (!baseHref) return null;
     let url = null;
     try {
-      url = new URL(href, window.location.origin);
+      url = new URL(href, baseHref);
     } catch (_) {
       return null;
     }
-    if (url.origin !== window.location.origin || !url.pathname.includes('/photo/')) {
+    if (
+      (window.location?.origin && url.origin !== window.location.origin) ||
+      !url.pathname.includes('/photo/')
+    ) {
       return null;
     }
 
     try {
       const response = await fetch(url.toString(), { credentials: 'include', signal });
       if (!response?.ok) return null;
-      const html = await response.text();
-      if (!html) return null;
+      const rawHtml = await response.text();
+      if (!rawHtml) return null;
+      const html = unescapeGoogleHtmlStrings(rawHtml);
 
+      // 1) Videostream-URLs extrahieren (googlevideo, video-downloads, FIFE base URLs)
+      const googlevideoUrls = [];
+      const seenGv = new Set();
+      const pushGv = (rawCandidate) => {
+        const clean = String(rawCandidate || '').trim().replace(/[),;]+$/, '');
+        if (!clean || seenGv.has(clean)) return;
+        try {
+          const parsed = new URL(clean);
+          if (parsed.protocol !== 'https:') return;
+          if (isAudioOnlyVideoUrl(clean)) return;
+          seenGv.add(clean);
+          googlevideoUrls.push(clean);
+        } catch (_) {
+          // Ungültige URL ignorieren
+        }
+      };
+
+      const gvRe = /https:\/\/[a-z0-9._-]*googlevideo\.com\/videoplayback[^\s"'<>|\\]+/gi;
+      let m;
+      while ((m = gvRe.exec(html)) !== null) pushGv(m[0]);
+
+      const gvEncRe = /https%3A%2F%2F[^\s"'<>|,%]*googlevideo\.com%2Fvideoplayback[^\s"'<>|,]+/gi;
+      while ((m = gvEncRe.exec(html)) !== null) {
+        try {
+          pushGv(decodeURIComponent(m[0]));
+        } catch (_) {
+          // Ignorieren
+        }
+      }
+      googlevideoUrls.sort((a, b) => getProgressiveItagRank(b) - getProgressiveItagRank(a));
+
+      const videoDownloadUrls = [];
+      const seenVd = new Set();
+      const vdRe = /https:\/\/video-downloads\.googleusercontent\.com\/[^\s"'<>|\\]+/gi;
+      while ((m = vdRe.exec(html)) !== null) {
+        const clean = m[0].trim().replace(/[),;]+$/, '');
+        if (!clean || seenVd.has(clean)) continue;
+        try {
+          const parsed = new URL(clean);
+          if (parsed.protocol === 'https:') {
+            seenVd.add(clean);
+            videoDownloadUrls.push(clean);
+          }
+        } catch (_) {
+          // Ignorieren
+        }
+      }
+
+      const fifeBaseUrls = [];
+      const seenFife = new Set();
+      const fifeRe = /https:\/\/(?:lh\d|photos\.fife)\.(?:googleusercontent|usercontent\.google)\.com\/(?:pw|lr)\/[A-Za-z0-9_-]+/gi;
+      while ((m = fifeRe.exec(html)) !== null && fifeBaseUrls.length < 4) {
+        const clean = m[0];
+        if (!seenFife.has(clean)) {
+          seenFife.add(clean);
+          fifeBaseUrls.push(clean);
+        }
+      }
+
+      // 2) Abmessungen & Dateiname / Dateityp extrahieren
       let bestW = null;
       let bestH = null;
       let bestArea = 0;
       const dimRe = /\["https:\/\/[^"]*(?:googleusercontent|usercontent\.google|ggpht)\.com[^"]*",\s*(\d{2,5})\s*,\s*(\d{2,5})\b/g;
-      let m;
       while ((m = dimRe.exec(html)) !== null) {
         const w = parseInt(m[1], 10);
         const h = parseInt(m[2], 10);
@@ -2265,25 +3013,61 @@
 
       let fileName = '';
       let fileType = '';
-      const fileRe = /"([^"\\/]{1,140}\.(jpe?g|png|heic|heif|webp|gif|dng|raw|cr2|nef|arw|bmp|tiff?|avif|mp4|mov|mkv|m4v|avi|3gp|webm))"/i;
-      const fileMatch = html.match(fileRe);
-      if (fileMatch) {
-        fileName = fileMatch[1];
-        fileType = normalizeFallbackExt(fileMatch[2]);
+      const fileRe = /"([^"\\/]{1,140}\.(jpe?g|png|heic|heif|webp|gif|dng|raw|cr2|nef|arw|bmp|tiff?|avif|mp4|mov|mkv|m4v|avi|3gp|webm))"/gi;
+      let fallbackFile = null;
+      while ((m = fileRe.exec(html)) !== null) {
+        const candidateName = m[1];
+        const candidateType = normalizeFallbackExt(m[2]);
+        if (!fallbackFile) {
+          fallbackFile = { fileName: candidateName, fileType: candidateType };
+        }
+        if (preferVideo && isVideoFileType(candidateType)) {
+          fileName = candidateName;
+          fileType = candidateType;
+          break;
+        }
+        if (!preferVideo) {
+          fileName = candidateName;
+          fileType = candidateType;
+          break;
+        }
+      }
+      if (!fileName && fallbackFile) {
+        fileName = fallbackFile.fileName;
+        fileType = fallbackFile.fileType;
       }
 
-      if ((bestW && bestH) || fileType || fileName) {
-        return {
-          origWidth: bestW,
-          origHeight: bestH,
-          fileType,
-          fileName,
-        };
+      const details = {
+        origWidth: bestW,
+        origHeight: bestH,
+        fileType,
+        fileName,
+        googlevideoUrls,
+        videoDownloadUrls,
+        fifeBaseUrls,
+        _preferVideo: preferVideo,
+      };
+      if (cacheKey) {
+        dupState.pageDetailsCache.set(cacheKey, details);
       }
-      return null;
+      return details;
     } catch (_) {
       return null;
     }
+  }
+
+  async function fetchPhotoPageMetaFallback(href, signal, photoId = '', { preferVideo = false } = {}) {
+    const details = await fetchPhotoPageDetails(href, photoId, signal, { preferVideo });
+    if (!details) return null;
+    if ((details.origWidth && details.origHeight) || details.fileType || details.fileName) {
+      return {
+        origWidth: details.origWidth,
+        origHeight: details.origHeight,
+        fileType: details.fileType,
+        fileName: details.fileName,
+      };
+    }
+    return null;
   }
 
   function cancelMetadataEnrichment() {
@@ -2333,12 +3117,17 @@
     }
   }
 
-  async function enrichVisibleCardMetadata(items) {
+  async function enrichVisibleCardMetadata(items, { forceVideoUpgrade = false } = {}) {
     const unique = [];
     const seen = new Set();
     for (const item of items || []) {
       if (!item?.photoId || seen.has(item.photoId)) continue;
-      if (hasDisplayableFileMeta(item.fileMeta) || dupState.failedMetaIds.has(item.photoId)) continue;
+      const needsVideoUpgrade = Boolean(
+        forceVideoUpgrade && item.isVideo && !isVideoFileType(item.fileMeta?.fileType)
+      );
+      if (!needsVideoUpgrade && (hasDisplayableFileMeta(item.fileMeta) || dupState.failedMetaIds.has(item.photoId))) {
+        continue;
+      }
       seen.add(item.photoId);
       unique.push(item);
     }
@@ -2354,29 +3143,50 @@
         if (idx >= unique.length) return;
         const item = unique[idx];
 
-        let origWidth = null;
-        let origHeight = null;
-        let fileType = '';
-        let sizeBytes = null;
-        let fileName = '';
-        let source = '';
+        let origWidth = item.fileMeta?.origWidth || null;
+        let origHeight = item.fileMeta?.origHeight || null;
+        let fileType = item.fileMeta?.fileType ? String(item.fileMeta.fileType).toUpperCase() : '';
+        let sizeBytes = Number.isFinite(item.fileMeta?.sizeBytes) && item.fileMeta.sizeBytes > 0
+          ? item.fileMeta.sizeBytes
+          : null;
+        let fileName = item.fileMeta?.fileName ? String(item.fileMeta.fileName) : '';
+        let source = item.fileMeta?.source || '';
+
+        if (item.isVideo && !isVideoFileType(fileType)) {
+          // Poster-JPEG-Werte beim Video-Upgrade nicht als bestätigte Video-Werte festhalten
+          fileType = '';
+          sizeBytes = null;
+        }
 
         try {
           if (item.thumbUrl && typeof chrome?.runtime?.sendMessage === 'function') {
             const res = await chrome.runtime.sendMessage({
               type: 'GPKP_INSPECT_IMAGE',
               url: item.thumbUrl,
+              isVideo: Boolean(item.isVideo),
             });
             if (ac.signal.aborted) return;
             if (res?.ok) {
+              const resType = res.fileType ? String(res.fileType).toUpperCase() : '';
+              const resIsVideo = isVideoFileType(resType);
               if (res.origWidth > 0 && res.origHeight > 0) {
-                origWidth = res.origWidth;
-                origHeight = res.origHeight;
+                if (!item.isVideo || resIsVideo || !origWidth || !origHeight) {
+                  origWidth = res.origWidth;
+                  origHeight = res.origHeight;
+                }
               }
-              if (res.fileType) fileType = String(res.fileType).toUpperCase();
-              if (Number.isFinite(res.sizeBytes) && res.sizeBytes > 0) sizeBytes = res.sizeBytes;
-              if (res.fileName) fileName = String(res.fileName);
-              source = res.source || 'sw';
+              if (resType && (!item.isVideo || resIsVideo || !fileType)) {
+                fileType = resType;
+              }
+              if (Number.isFinite(res.sizeBytes) && res.sizeBytes > 0) {
+                if (!item.isVideo || resIsVideo || sizeBytes === null) {
+                  sizeBytes = res.sizeBytes;
+                }
+              }
+              if (res.fileName && (!fileName || resIsVideo)) {
+                fileName = String(res.fileName);
+              }
+              if (res.source) source = res.source;
             }
           }
         } catch (_) {
@@ -2386,17 +3196,25 @@
         if (ac.signal.aborted) return;
 
         if (!origWidth || !origHeight || !fileType || (item.isVideo && !isVideoFileType(fileType))) {
-          const pageMeta = await fetchPhotoPageMetaFallback(item.href, ac.signal);
+          const pageMeta = await fetchPhotoPageMetaFallback(item.href, ac.signal, item.photoId, {
+            preferVideo: Boolean(item.isVideo),
+          });
           if (ac.signal.aborted) return;
           if (pageMeta) {
-            if ((!origWidth || !origHeight) && pageMeta.origWidth > 0 && pageMeta.origHeight > 0) {
+            if (
+              pageMeta.origWidth > 0 &&
+              pageMeta.origHeight > 0 &&
+              (!origWidth || !origHeight || (item.isVideo && !isVideoFileType(fileType)))
+            ) {
               origWidth = pageMeta.origWidth;
               origHeight = pageMeta.origHeight;
             }
             if ((!fileType || (item.isVideo && !isVideoFileType(fileType))) && pageMeta.fileType) {
               fileType = pageMeta.fileType;
             }
-            if (!fileName && pageMeta.fileName) fileName = pageMeta.fileName;
+            if ((!fileName || (item.isVideo && isVideoFileType(pageMeta.fileType))) && pageMeta.fileName) {
+              fileName = pageMeta.fileName;
+            }
             source = source ? `${source}+page` : 'page';
           }
         }
@@ -2405,6 +3223,7 @@
 
         const merged = { origWidth, origHeight, fileType, sizeBytes, fileName, source };
         if (hasDisplayableFileMeta(merged)) {
+          dupState.failedMetaIds.delete(item.photoId);
           applyFileMetaToState(item.photoId, merged);
           updateFileMetaNodesInPlace(item.photoId, merged, 'ready', item);
           if (
@@ -2414,7 +3233,11 @@
           ) {
             populateFileMetaElement(dupElements.lightboxFileMeta, merged, 'ready', item);
           }
-          syncSelectionUIInPlace();
+          if (hasActiveSimilarFilters()) {
+            applySimilarFiltersToSelection();
+          } else {
+            syncSelectionUIInPlace();
+          }
           scheduleMetaCacheSave();
         } else {
           dupState.failedMetaIds.add(item.photoId);
@@ -2426,7 +3249,11 @@
           ) {
             populateFileMetaElement(dupElements.lightboxFileMeta, null, 'unavailable', item);
           }
-          syncSelectionUIInPlace();
+          if (hasActiveSimilarFilters()) {
+            applySimilarFiltersToSelection();
+          } else {
+            syncSelectionUIInPlace();
+          }
         }
       }
     };
@@ -2809,11 +3636,18 @@
         sub.className = 'gpkp-dup-meta';
         sub.textContent = 'Früherer Zeitstempel wird behalten';
         titleWrap.appendChild(sub);
-      } else if (group.hasVideoStill) {
-        const sub = document.createElement('span');
-        sub.className = 'gpkp-dup-meta';
-        sub.textContent = '🎬 Enthält Video + zugehöriges Standbild';
-        titleWrap.appendChild(sub);
+      } else {
+        if (group.hasVideoStill) {
+          const sub = document.createElement('span');
+          sub.className = 'gpkp-dup-meta';
+          sub.textContent = '🎬 Enthält Video + zugehöriges Standbild';
+          titleWrap.appendChild(sub);
+        }
+        const conflictBadge = document.createElement('span');
+        conflictBadge.className = 'gpkp-dup-group-conflict';
+        conflictBadge.dataset.groupConflictId = group.id;
+        conflictBadge.hidden = true;
+        titleWrap.appendChild(conflictBadge);
       }
 
       const groupActions = document.createElement('div');
@@ -3120,6 +3954,15 @@
     if (!useIncremental) {
       dupState.manualKeepIds.clear();
       dupState.selectedPhotoIds.clear();
+      dupState.similarFilters = {
+        videoOverImage: false,
+        highestResolution: false,
+        earliestTimestamp: false,
+      };
+      dupState.filterAppliedIds.clear();
+      dupState.similarGroupStatuses.clear();
+      revokeAllVideoBlobUrls();
+      dupState.pageDetailsCache.clear();
     }
 
     cancelMetadataEnrichment();
@@ -3344,6 +4187,9 @@
           return;
         }
         if (code === 'Space' || event.key === ' ') {
+          if (dupElements?.lightboxVideo && !dupElements.lightboxVideo.hidden && event.target === dupElements.lightboxVideo) {
+            return;
+          }
           consume(event);
           toggleCurrentPreviewSelection();
           return;

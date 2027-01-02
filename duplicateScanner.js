@@ -233,6 +233,29 @@
     return { timestampMs: null, display: 'Zeitstempel unbekannt', source: 'none' };
   }
 
+  const VIDEO_FILE_TYPES = new Set(['MP4', 'MOV', 'MKV', 'M4V', 'AVI', '3GP', 'WEBM']);
+
+  function detectVideoFromText(ariaLabel = '', videoDuration = '') {
+    const labelStr = String(ariaLabel || '').trim();
+    const durStr = String(videoDuration || '').trim();
+    const isLabelVideo =
+      /^\s*(?:video|film|movie)\b/i.test(labelStr) ||
+      /\b(?:video|movie)\s*[–—\-:|]/i.test(labelStr);
+    const hasDuration = /^\d{1,2}:\d{2}(?::\d{2})?$/.test(durStr);
+    return {
+      isVideo: Boolean(isLabelVideo || hasDuration),
+      videoDuration: hasDuration ? durStr : '',
+    };
+  }
+
+  function isVideoItem(item) {
+    if (!item) return false;
+    if (item.isVideo) return true;
+    if (detectVideoFromText(item.ariaLabel, item.videoDuration).isVideo) return true;
+    const ft = String(item.fileMeta?.fileType || '').toUpperCase();
+    return VIDEO_FILE_TYPES.has(ft);
+  }
+
   // ---------------------------------------------------------------------------
   // Vergleichs-Metriken & 2-Kategorien-Clustering
   // ---------------------------------------------------------------------------
@@ -470,6 +493,7 @@
 
   function finalizeClusters(valid, exactUf, similarPairs) {
     const n = valid.length;
+    const videoFlags = valid.map((item) => isVideoItem(item));
 
     // Exakte Gruppen aufbauen (jedes Duplikat-Paar nach früherem Zeitstempel sortiert)
     const exactBuckets = new Map();
@@ -482,7 +506,9 @@
     const exactGroups = [];
     for (const indices of exactBuckets.values()) {
       if (indices.length < 2) continue;
-      const sortedItems = indices.map((idx) => ({ ...valid[idx] })).sort(sortEarlierFirst);
+      const sortedItems = indices
+        .map((idx) => ({ ...valid[idx], isVideo: videoFlags[idx] }))
+        .sort(sortEarlierFirst);
       const first = sortedItems[0];
       const second = sortedItems[1];
       const hasDistinctTime =
@@ -515,13 +541,30 @@
     const similarUf = new UnionFind(n);
     const pairScores = new Map();
     const hasSimilarEdge = new Set();
+    const videoStillDirectMap = new Map();
 
     for (const pair of similarPairs) {
       if (exactUf.find(pair.i) === exactUf.find(pair.j)) continue;
       similarUf.union(pair.i, pair.j);
       hasSimilarEdge.add(pair.i);
       hasSimilarEdge.add(pair.j);
-      pairScores.set(`${pair.i}:${pair.j}`, pair.similarity);
+      const a = Math.min(pair.i, pair.j);
+      const b = Math.max(pair.i, pair.j);
+      pairScores.set(`${a}:${b}`, pair.similarity);
+
+      const vi = videoFlags[pair.i];
+      const vj = videoFlags[pair.j];
+      if (vi !== vj) {
+        const videoIdx = vi ? pair.i : pair.j;
+        const stillIdx = vi ? pair.j : pair.i;
+        const prevMatch = videoStillDirectMap.get(stillIdx);
+        if (!prevMatch || pair.similarity > prevMatch.similarity) {
+          videoStillDirectMap.set(stillIdx, {
+            videoPhotoId: valid[videoIdx].photoId,
+            similarity: pair.similarity,
+          });
+        }
+      }
     }
 
     const similarBuckets = new Map();
@@ -549,12 +592,25 @@
         }
       }
       const avgSimilarity = simCount > 0 ? Math.round(simSum / simCount) : 85;
-      const members = indices.map((idx) => ({ ...valid[idx] })).sort(sortEarlierFirst);
+      const groupHasVideo = indices.some((idx) => videoFlags[idx]);
+      const members = indices
+        .map((idx) => {
+          const isVid = videoFlags[idx];
+          const directVideoMatch = !isVid && groupHasVideo ? videoStillDirectMap.get(idx) : null;
+          return {
+            ...valid[idx],
+            isVideo: isVid,
+            isVideoStill: Boolean(directVideoMatch),
+            matchedVideoId: directVideoMatch ? directVideoMatch.videoPhotoId : '',
+          };
+        })
+        .sort(sortEarlierFirst);
 
       similarGroups.push({
         id: `similar-${members.map((m) => m.photoId).join('_').slice(0, 48)}`,
         category: 'similar',
         similarity: avgSimilarity,
+        hasVideoStill: members.some((m) => m.isVideoStill),
         items: members,
       });
     }
@@ -565,6 +621,12 @@
       (sum, g) => sum + g.items.filter((m) => m.role === 'delete').length,
       0
     );
+    const videoStillIds = new Set();
+    for (const g of similarGroups) {
+      for (const m of g.items) {
+        if (m.isVideoStill && m.photoId) videoStillIds.add(m.photoId);
+      }
+    }
 
     return {
       exactGroups,
@@ -574,6 +636,7 @@
         exactGroupCount: exactGroups.length,
         exactDeletableCount,
         similarGroupCount: similarGroups.length,
+        videoStillCount: videoStillIds.size,
       },
     };
   }
@@ -589,6 +652,7 @@
     const aspectLimitRatio = 1 / Math.max(0.05, 1 - maxAllowedAspect) + 1e-4;
 
     const { valid, n, packed } = preparePackedItems(items);
+    const videoFlags = valid.map((item) => isVideoItem(item));
     const exactUf = new UnionFind(n);
     const similarPairs = [];
 
@@ -598,10 +662,10 @@
         if (packed.aspects[j] > aspectLimit) break;
         const match = classifyPackedPair(i, j, valid, packed, preset, maxAllowedAspect, maxAllowedHamming);
         if (!match) continue;
-        if (match.category === 'exact') {
+        if (match.category === 'exact' && videoFlags[i] === videoFlags[j]) {
           exactUf.union(i, j);
         } else {
-          similarPairs.push({ i, j, similarity: match.similarity });
+          similarPairs.push({ i, j, similarity: match.category === 'exact' ? 100 : match.similarity });
         }
       }
     }
@@ -619,6 +683,7 @@
     const aspectLimitRatio = 1 / Math.max(0.05, 1 - maxAllowedAspect) + 1e-4;
 
     const { valid, n, packed } = preparePackedItems(items);
+    const videoFlags = valid.map((item) => isVideoItem(item));
     const exactUf = new UnionFind(n);
     const similarPairs = [];
 
@@ -630,10 +695,10 @@
         if (packed.aspects[j] > aspectLimit) break;
         const match = classifyPackedPair(i, j, valid, packed, preset, maxAllowedAspect, maxAllowedHamming);
         if (!match) continue;
-        if (match.category === 'exact') {
+        if (match.category === 'exact' && videoFlags[i] === videoFlags[j]) {
           exactUf.union(i, j);
         } else {
-          similarPairs.push({ i, j, similarity: match.similarity });
+          similarPairs.push({ i, j, similarity: match.category === 'exact' ? 100 : match.similarity });
         }
       }
 
@@ -795,6 +860,12 @@
           entry.ariaLabel || prev?.ariaLabel || '',
           entry.sectionDate || prev?.sectionDate || ''
         );
+        const textVid = detectVideoFromText(
+          entry.ariaLabel || prev?.ariaLabel || '',
+          entry.videoDuration || prev?.videoDuration || ''
+        );
+        const itemIsVideo = Boolean(entry.isVideo || prev?.isVideo || textVid.isVideo);
+        const itemDuration = entry.videoDuration || prev?.videoDuration || textVid.videoDuration || '';
         if (prev?.fingerprint && prev.fingerprint.ok !== false) {
           const cachedItem = {
             photoId: entry.photoId,
@@ -808,6 +879,8 @@
             timestampMs: ts.timestampMs !== null ? ts.timestampMs : (prev.timestampMs ?? null),
             displayDate: ts.timestampMs !== null ? ts.display : (prev.displayDate || ts.display),
             dateSource: ts.timestampMs !== null ? ts.source : (prev.dateSource || ts.source),
+            isVideo: itemIsVideo,
+            videoDuration: itemDuration,
             fileMeta: prev.fileMeta || null,
             fingerprint: {
               ...prev.fingerprint,
@@ -834,6 +907,8 @@
           timestampMs: ts.timestampMs,
           displayDate: ts.display,
           dateSource: ts.source,
+          isVideo: itemIsVideo,
+          videoDuration: itemDuration,
         };
         seen.set(entry.photoId, item);
         pendingQueue.push(item);
@@ -977,6 +1052,8 @@
   globalThis.GPKPDuplicates = {
     SIMILAR_PRESETS,
     parseGooglePhotosTimestamp,
+    detectVideoFromText,
+    isVideoItem,
     hammingDistanceHex,
     computeRgbMetrics,
     computeHistogramSimilarity,

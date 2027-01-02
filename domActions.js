@@ -3430,6 +3430,51 @@
     return '';
   }
 
+  function detectTileVideoInfo(tile, ariaLabel) {
+    let isVideo = false;
+    let videoDuration = '';
+
+    const labelStr = String(ariaLabel || '').trim();
+    if (/^\s*(?:video|film|movie)\b/i.test(labelStr) || /\b(?:video|movie)\s*[–—\-:|]/i.test(labelStr)) {
+      isVideo = true;
+    }
+
+    const searchRoot =
+      tile.parentElement && tile.parentElement.querySelectorAll('a[href*="/photo/"]').length <= 1
+        ? tile.parentElement
+        : tile;
+
+    if (!isVideo && searchRoot.querySelector('video')) {
+      isVideo = true;
+    }
+
+    const textNodes = Array.from(searchRoot.querySelectorAll('span, div'));
+    for (const el of textNodes) {
+      if (isExtensionElement(el) || el.getAttribute('role') === 'checkbox') continue;
+      if (el.children && el.children.length > 0) continue;
+      const t = String(el.textContent || '').trim();
+      if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(t)) {
+        isVideo = true;
+        videoDuration = t;
+        break;
+      }
+    }
+
+    if (!isVideo) {
+      const labeledChildren = Array.from(searchRoot.querySelectorAll('[aria-label]'));
+      for (const el of labeledChildren) {
+        if (el === tile || isExtensionElement(el) || el.getAttribute('role') === 'checkbox') continue;
+        const lbl = String(el.getAttribute('aria-label') || '').trim();
+        if (/^\s*(?:video|film|movie|video abspielen|play video)\b/i.test(lbl)) {
+          isVideo = true;
+          break;
+        }
+      }
+    }
+
+    return { isVideo, videoDuration };
+  }
+
   /**
    * Sammelt alle aktuell im Raster sichtbaren bzw. gemounteten Foto-Kacheln.
    */
@@ -3467,6 +3512,7 @@
         tile.closest('[aria-label]')?.getAttribute('aria-label') ||
         '';
       const sectionDate = findNearestSectionDate(tile);
+      const { isVideo, videoDuration } = detectTileVideoInfo(tile, ariaLabel);
 
       seenIds.add(photoId);
       results.push({
@@ -3477,6 +3523,8 @@
         sectionDate,
         scrollTop,
         scrollRatio,
+        isVideo,
+        videoDuration,
       });
     }
 

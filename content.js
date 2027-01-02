@@ -819,6 +819,25 @@
       syncSelectionUIInPlace();
     });
 
+    const selectVideoStillsBtn = document.createElement('button');
+    selectVideoStillsBtn.type = 'button';
+    selectVideoStillsBtn.className = 'gpkp-dup-btn';
+    selectVideoStillsBtn.textContent = '☑ Video-Standbilder anwählen';
+    selectVideoStillsBtn.hidden = true;
+    selectVideoStillsBtn.addEventListener('click', () => {
+      if (dupState.scanning || dupState.deleting || !dupState.results) return;
+      const videoStillIds = getVideoStillIdsFromState();
+      if (videoStillIds.length === 0) return;
+      const allSelected = videoStillIds.every((id) => dupState.selectedPhotoIds.has(id));
+      if (allSelected) {
+        for (const id of videoStillIds) dupState.selectedPhotoIds.delete(id);
+      } else {
+        for (const id of videoStillIds) dupState.selectedPhotoIds.add(id);
+      }
+      if (dupState.selectedPhotoIds.size === 0) dupState.confirmSelectedDelete = false;
+      syncSelectionUIInPlace();
+    });
+
     const batchBtn = document.createElement('button');
     batchBtn.type = 'button';
     batchBtn.className = 'gpkp-dup-btn gpkp-dup-btn-danger';
@@ -830,7 +849,7 @@
       renderDuplicateResults();
     });
 
-    tabsActions.append(selectExactDupsBtn, batchBtn);
+    tabsActions.append(selectExactDupsBtn, selectVideoStillsBtn, batchBtn);
     tabsBar.append(tabList, tabsActions);
 
     // Sticky Selection-Action-Bar für direkte Mehrfachauswahl im Modal
@@ -997,6 +1016,7 @@
       tabExact,
       tabSimilar,
       selectExactDupsBtn,
+      selectVideoStillsBtn,
       batchBtn,
       selectionBar,
       selectionCountText,
@@ -1113,6 +1133,8 @@
         timestampMs: item.timestampMs ?? null,
         displayDate: item.displayDate || '',
         dateSource: item.dateSource || '',
+        isVideo: Boolean(item.isVideo),
+        videoDuration: item.videoDuration || '',
         fileMeta: item.fileMeta
           ? {
               origWidth: item.fileMeta.origWidth ?? null,
@@ -1151,9 +1173,18 @@
       } else if (Array.isArray(fp.rgb16)) {
         rgb = new Uint8Array(fp.rgb16);
       }
+      const inferred = globalThis.GPKPDuplicates?.detectVideoFromText?.(
+        item.ariaLabel || '',
+        item.videoDuration || ''
+      );
+      const isVideo = Boolean(
+        item.isVideo || inferred?.isVideo || isVideoFileType(item.fileMeta?.fileType)
+      );
       out.push({
         ...item,
         scrollRatio: item.scrollRatio ?? null,
+        isVideo,
+        videoDuration: item.videoDuration || inferred?.videoDuration || '',
         fileMeta: item.fileMeta || null,
         fingerprint: {
           ...fp,
@@ -1375,12 +1406,31 @@
     if (!dupState.results) return;
     dupState.results.exactGroups = dupState.results.exactGroups.filter((g) => g.items.length >= 2);
     dupState.results.similarGroups = dupState.results.similarGroups.filter((g) => g.items.length >= 2);
+    const videoStillIds = new Set();
+    for (const g of dupState.results.similarGroups) {
+      const remainingVideoIds = new Set(g.items.filter((m) => m.isVideo).map((m) => m.photoId));
+      for (const m of g.items) {
+        if (m.isVideoStill) {
+          const stillValid =
+            remainingVideoIds.size > 0 &&
+            (!m.matchedVideoId || remainingVideoIds.has(m.matchedVideoId));
+          if (!stillValid) {
+            m.isVideoStill = false;
+            m.matchedVideoId = '';
+          } else if (m.photoId) {
+            videoStillIds.add(m.photoId);
+          }
+        }
+      }
+      g.hasVideoStill = g.items.some((m) => m.isVideoStill);
+    }
     dupState.results.stats.exactGroupCount = dupState.results.exactGroups.length;
     dupState.results.stats.exactDeletableCount = dupState.results.exactGroups.reduce(
       (sum, g) => sum + g.items.filter((m) => m.role === 'delete').length,
       0
     );
     dupState.results.stats.similarGroupCount = dupState.results.similarGroups.length;
+    dupState.results.stats.videoStillCount = videoStillIds.size;
     renderDuplicateResults();
   }
 
@@ -1449,10 +1499,23 @@
     return Array.from(byId.values());
   }
 
+  function getVideoStillIdsFromState() {
+    const ids = new Set();
+    for (const group of dupState.results?.similarGroups || []) {
+      for (const item of group.items || []) {
+        if (item.isVideoStill && !item.isVideo && item.photoId) {
+          ids.add(item.photoId);
+        }
+      }
+    }
+    return Array.from(ids);
+  }
+
   function syncSelectionUIInPlace() {
     if (!dupElements) return;
     const {
       selectExactDupsBtn,
+      selectVideoStillsBtn,
       selectionBar,
       selectionCountText,
       selDeleteBtn,
@@ -1521,6 +1584,20 @@
       }
     }
 
+    if (selectVideoStillsBtn) {
+      const videoStillIds = getVideoStillIdsFromState();
+      const showSelectVideoStills =
+        dupState.activeTab === 'similar' && videoStillIds.length > 0 && !dupState.scanning;
+      selectVideoStillsBtn.hidden = !showSelectVideoStills;
+      selectVideoStillsBtn.disabled = busy;
+      if (showSelectVideoStills) {
+        const allSelected = videoStillIds.every((id) => dupState.selectedPhotoIds.has(id));
+        selectVideoStillsBtn.textContent = allSelected
+          ? `☐ Video-Standbilder abwählen (${videoStillIds.length})`
+          : `☑ Video-Standbilder anwählen (${videoStillIds.length})`;
+      }
+    }
+
     if (!body) return;
     const cards = body.querySelectorAll('.gpkp-dup-card[data-photo-id]');
     for (const card of cards) {
@@ -1578,12 +1655,33 @@
     return `${Math.round(w)}×${Math.round(h)} px`;
   }
 
-  function populateFileMetaElement(el, fileMeta, state) {
+  const VIDEO_META_TYPES = new Set(['MP4', 'MOV', 'MKV', 'M4V', 'AVI', '3GP', 'WEBM']);
+
+  function isVideoFileType(ft) {
+    return VIDEO_META_TYPES.has(String(ft || '').toUpperCase());
+  }
+
+  function populateFileMetaElement(el, fileMeta, state, item = null) {
     if (!el) return;
     el.textContent = '';
     el.dataset.metaState = state;
 
+    const itemIsVideo = Boolean(item?.isVideo || isVideoFileType(fileMeta?.fileType));
+    const itemDuration = item?.videoDuration || '';
+    const rawType = String(fileMeta?.fileType || '').toUpperCase();
+    const realVideoType = isVideoFileType(rawType) ? rawType : '';
+
+    const appendVideoChip = () => {
+      const chip = document.createElement('span');
+      chip.className = 'gpkp-dup-file-chip';
+      chip.dataset.kind = 'video';
+      const base = realVideoType ? `🎬 ${realVideoType}` : '🎬 VIDEO';
+      chip.textContent = itemDuration ? `${base} · ${itemDuration}` : base;
+      el.appendChild(chip);
+    };
+
     if (state === 'loading') {
+      if (itemIsVideo) appendVideoChip();
       const span = document.createElement('span');
       span.className = 'gpkp-dup-file-loading';
       span.textContent = 'Lade Details…';
@@ -1593,12 +1691,20 @@
     }
 
     if (state !== 'ready' || !hasDisplayableFileMeta(fileMeta)) {
-      const span = document.createElement('span');
-      span.className = 'gpkp-dup-file-na';
-      span.textContent = 'Details n. v.';
-      el.appendChild(span);
+      if (itemIsVideo) {
+        appendVideoChip();
+      } else {
+        const span = document.createElement('span');
+        span.className = 'gpkp-dup-file-na';
+        span.textContent = 'Details n. v.';
+        el.appendChild(span);
+      }
       el.removeAttribute('title');
       return;
+    }
+
+    if (itemIsVideo) {
+      appendVideoChip();
     }
 
     const resText = formatResolution(fileMeta.origWidth, fileMeta.origHeight);
@@ -1606,19 +1712,19 @@
       const chip = document.createElement('span');
       chip.className = 'gpkp-dup-file-chip';
       chip.dataset.kind = 'res';
-      chip.textContent = resText;
+      chip.textContent = itemIsVideo && !realVideoType ? `Vorschau ${resText}` : resText;
       el.appendChild(chip);
     }
 
-    if (fileMeta.fileType) {
+    if (!itemIsVideo && rawType) {
       const chip = document.createElement('span');
       chip.className = 'gpkp-dup-file-chip';
       chip.dataset.kind = 'type';
-      chip.textContent = String(fileMeta.fileType).toUpperCase();
+      chip.textContent = rawType;
       el.appendChild(chip);
     }
 
-    const sizeText = formatFileSize(fileMeta.sizeBytes);
+    const sizeText = (!itemIsVideo || realVideoType) ? formatFileSize(fileMeta.sizeBytes) : '';
     if (sizeText) {
       const chip = document.createElement('span');
       chip.className = 'gpkp-dup-file-chip';
@@ -1628,6 +1734,7 @@
     }
 
     const titleParts = [];
+    if (itemIsVideo) titleParts.push(realVideoType ? `Video (${realVideoType})` : 'Video-Vorschaubild');
     if (fileMeta.fileName) titleParts.push(fileMeta.fileName);
     if (fileMeta.origWidth > 0 && fileMeta.origHeight > 0) {
       const mp = (fileMeta.origWidth * fileMeta.origHeight) / 1e6;
@@ -1683,7 +1790,7 @@
 
       let fileName = '';
       let fileType = '';
-      const fileRe = /"([^"\\/]{1,140}\.(jpe?g|png|heic|heif|webp|gif|dng|raw|cr2|nef|arw|bmp|tiff?|avif|mp4|mov|mkv|m4v|avi|3gp))"/i;
+      const fileRe = /"([^"\\/]{1,140}\.(jpe?g|png|heic|heif|webp|gif|dng|raw|cr2|nef|arw|bmp|tiff?|avif|mp4|mov|mkv|m4v|avi|3gp|webm))"/i;
       const fileMatch = html.match(fileRe);
       if (fileMatch) {
         fileName = fileMatch[1];
@@ -1712,9 +1819,11 @@
   }
 
   function applyFileMetaToState(photoId, meta) {
+    const detectedVideo = isVideoFileType(meta?.fileType);
     for (const item of dupState.hashedItems) {
       if (item?.photoId === photoId) {
         item.fileMeta = meta;
+        if (detectedVideo) item.isVideo = true;
       }
     }
     if (dupState.results) {
@@ -1722,6 +1831,7 @@
         for (const item of group.items || []) {
           if (item?.photoId === photoId) {
             item.fileMeta = meta;
+            if (detectedVideo) item.isVideo = true;
           }
         }
       }
@@ -1737,13 +1847,13 @@
     }, 1200);
   }
 
-  function updateFileMetaNodesInPlace(photoId, meta, state) {
+  function updateFileMetaNodesInPlace(photoId, meta, state, item = null) {
     const body = dupElements?.body;
     if (!body) return;
     const nodes = body.querySelectorAll('.gpkp-dup-file-meta[data-photo-id]');
     for (const node of nodes) {
       if (node.dataset.photoId === photoId) {
-        populateFileMetaElement(node, meta, state);
+        populateFileMetaElement(node, meta, state, item);
       }
     }
   }
@@ -1800,7 +1910,7 @@
 
         if (ac.signal.aborted) return;
 
-        if (!origWidth || !origHeight || !fileType) {
+        if (!origWidth || !origHeight || !fileType || (item.isVideo && !isVideoFileType(fileType))) {
           const pageMeta = await fetchPhotoPageMetaFallback(item.href, ac.signal);
           if (ac.signal.aborted) return;
           if (pageMeta) {
@@ -1808,7 +1918,9 @@
               origWidth = pageMeta.origWidth;
               origHeight = pageMeta.origHeight;
             }
-            if (!fileType && pageMeta.fileType) fileType = pageMeta.fileType;
+            if ((!fileType || (item.isVideo && !isVideoFileType(fileType))) && pageMeta.fileType) {
+              fileType = pageMeta.fileType;
+            }
             if (!fileName && pageMeta.fileName) fileName = pageMeta.fileName;
             source = source ? `${source}+page` : 'page';
           }
@@ -1819,11 +1931,11 @@
         const merged = { origWidth, origHeight, fileType, sizeBytes, fileName, source };
         if (hasDisplayableFileMeta(merged)) {
           applyFileMetaToState(item.photoId, merged);
-          updateFileMetaNodesInPlace(item.photoId, merged, 'ready');
+          updateFileMetaNodesInPlace(item.photoId, merged, 'ready', item);
           scheduleMetaCacheSave();
         } else {
           dupState.failedMetaIds.add(item.photoId);
-          updateFileMetaNodesInPlace(item.photoId, null, 'unavailable');
+          updateFileMetaNodesInPlace(item.photoId, null, 'unavailable', item);
         }
       }
     };
@@ -2206,6 +2318,11 @@
         sub.className = 'gpkp-dup-meta';
         sub.textContent = 'Früherer Zeitstempel wird behalten';
         titleWrap.appendChild(sub);
+      } else if (group.hasVideoStill) {
+        const sub = document.createElement('span');
+        sub.className = 'gpkp-dup-meta';
+        sub.textContent = '🎬 Enthält Video + zugehöriges Standbild';
+        titleWrap.appendChild(sub);
       }
 
       const groupActions = document.createElement('div');
@@ -2289,6 +2406,10 @@
         card.className = 'gpkp-dup-card';
         card.dataset.photoId = item.photoId;
         card.dataset.selected = String(isSelected);
+        card.dataset.mediaType = item.isVideo ? 'video' : 'photo';
+        if (item.isVideoStill) {
+          card.dataset.videoStill = 'true';
+        }
         if (group.category === 'exact') {
           card.dataset.role = item.role;
         }
@@ -2315,10 +2436,13 @@
         checkLabel.append(checkInput, checkSpan);
         card.appendChild(checkLabel);
 
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'gpkp-dup-thumb-wrap';
+
         const img = document.createElement('img');
         img.className = 'gpkp-dup-thumb';
         img.src = item.thumbUrl;
-        img.alt = item.displayDate || 'Foto';
+        img.alt = item.displayDate || (item.isVideo ? 'Video' : 'Foto');
         img.loading = 'lazy';
         img.addEventListener('click', () => {
           if (dupState.scanning || dupState.deleting) return;
@@ -2330,7 +2454,15 @@
           }
           syncSelectionUIInPlace();
         });
-        card.appendChild(img);
+        thumbWrap.appendChild(img);
+
+        if (item.isVideo) {
+          const videoPill = document.createElement('span');
+          videoPill.className = 'gpkp-dup-video-pill';
+          videoPill.textContent = item.videoDuration ? `🎬 Video · ${item.videoDuration}` : '🎬 Video';
+          thumbWrap.appendChild(videoPill);
+        }
+        card.appendChild(thumbWrap);
 
         if (group.category === 'exact') {
           const badge = document.createElement('span');
@@ -2340,6 +2472,11 @@
               : 'gpkp-dup-badge gpkp-dup-badge-delete';
           badge.textContent =
             item.role === 'keep' ? `✓ Behalten (${item.reason})` : `🗑 ${item.reason}`;
+          card.appendChild(badge);
+        } else if (item.isVideoStill) {
+          const badge = document.createElement('span');
+          badge.className = 'gpkp-dup-badge gpkp-dup-badge-video-still';
+          badge.textContent = '🖼 Standbild aus Video';
           card.appendChild(badge);
         }
 
@@ -2352,11 +2489,11 @@
         fileMetaEl.className = 'gpkp-dup-file-meta';
         fileMetaEl.dataset.photoId = item.photoId;
         if (hasDisplayableFileMeta(item.fileMeta)) {
-          populateFileMetaElement(fileMetaEl, item.fileMeta, 'ready');
+          populateFileMetaElement(fileMetaEl, item.fileMeta, 'ready', item);
         } else if (dupState.failedMetaIds.has(item.photoId)) {
-          populateFileMetaElement(fileMetaEl, null, 'unavailable');
+          populateFileMetaElement(fileMetaEl, null, 'unavailable', item);
         } else {
-          populateFileMetaElement(fileMetaEl, null, 'loading');
+          populateFileMetaElement(fileMetaEl, null, 'loading', item);
           itemsToEnrich.push(item);
         }
         card.appendChild(fileMetaEl);

@@ -926,13 +926,35 @@
   margin: 0;
 }
 
+.gpkp-dup-thumb-wrap {
+  position: relative;
+  width: 100%;
+}
+
 .gpkp-dup-thumb {
+  display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
   object-fit: cover;
   border-radius: 6px;
   background: #0d0d10;
   cursor: pointer;
+}
+
+.gpkp-dup-video-pill {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 15, 17, 0.86);
+  border: 1px solid rgba(192, 132, 252, 0.55);
+  color: #e9d5ff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .gpkp-dup-more-bar {
@@ -962,6 +984,11 @@
 .gpkp-dup-badge-delete {
   background: rgba(239, 68, 68, 0.22);
   color: #fca5a5;
+}
+
+.gpkp-dup-badge-video-still {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
 }
 
 .gpkp-dup-meta {
@@ -1000,6 +1027,13 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+}
+
+.gpkp-dup-file-chip[data-kind="video"] {
+  border-color: rgba(192, 132, 252, 0.5);
+  background: rgba(168, 85, 247, 0.2);
+  color: #e9d5ff;
+  font-weight: 700;
 }
 
 .gpkp-dup-file-loading,
